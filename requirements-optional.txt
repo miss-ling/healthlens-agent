@@ -1,0 +1,11 @@
+# MCP server
+mcp>=1.0
+
+# OCR
+paddleocr>=2.9
+paddlepaddle>=3.0
+
+# Optional infrastructure
+pymilvus>=2.4
+redis>=5.0
+psycopg[binary]>=3.2

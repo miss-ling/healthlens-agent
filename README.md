@@ -1,0 +1,219 @@
+# HealthLens Agent
+
+HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。系统将报告解析、医学知识注入、历史趋势对比、安全审核和报告生成拆分为独立 Agent，通过 LangGraph 共享状态图完成编排；在未配置外部模型时使用确定性的本地规则和知识库，仍然可以完整运行。
+
+## 技术栈
+
+- Python 3.10+、FastAPI、Pydantic
+- LangGraph、LangChain Core Tool
+- OpenAI 兼容接口、PaddleOCR 可选接入
+- PyMuPDF、Pillow
+- SQLite、SQLAlchemy-free Repository 模式
+- MCP、Docker、Docker Compose
+- 原生 HTML/CSS/JavaScript 前端
+
+## 核心架构
+
+```text
+报告文本 / JSON / CSV / PDF / 图片
+               |
+        ExtractionAgent
+               |
+       任务路由（存在指标？）
+          /            \
+  KnowledgeAgent    ReportWriterAgent
+          |
+   TrendAnalysisAgent
+          |
+   ReportWriterAgent
+          |
+      SafetyAgent
+          |
+   PersistenceAgent
+          |
+   SQLite + Web + MCP
+```
+
+所有 Agent 通过同一个 `PipelineState` 传递患者信息、指标、警告、Markdown 报告、安全提示和执行轨迹。知识查询与历史读取统一经过 `MedicalToolbox`，同时暴露为 LangChain `StructuredTool` 和 MCP 工具。
+
+### Agent 职责
+
+- `ExtractionAgent`：解析患者信息、指标数值、单位、参考区间，并识别收缩压/舒张压等复合指标。
+- `KnowledgeAgent`：按 Action/Observation 方式调用参考区间和知识检索工具，为指标补充解释、影响因素和复查建议。
+- `TrendAnalysisAgent`：读取最近一次历史报告，计算数值变化、变化百分比和上升/下降/稳定趋势。
+- `ReportWriterAgent`：生成概览、指标表格、重点说明和 Markdown 报告。
+- `SafetyAgent`：拦截并改写诊断性、处方性措辞，追加医疗安全提示。
+- `PersistenceAgent`：将结构化结果、来源和执行轨迹写入 SQLite。
+
+## 功能
+
+- 上传 `.txt`、`.md`、`.json`、`.csv`、`.pdf` 和常见图片格式。
+- 结构化 JSON/CSV 自动归一化为统一的体检报告格式。
+- PDF 使用 PyMuPDF 逐页提取文字并保留页码标记。
+- 图片优先使用已配置的多模态模型，之后可回退到 PaddleOCR。
+- 从本地知识库提取 12 类常见指标的解释、影响因素和复查建议。
+- 自动识别异常指标、重点提醒和历史趋势。
+- 保存分析历史，支持在线查看和下载 Markdown。
+- 返回完整的 Agent 执行轨迹、工具调用次数和处理耗时。
+- 默认限制上传文件为 15 MB，并仅接受受支持的文件类型。
+
+## 在 PyCharm 中运行
+
+1. 使用 PyCharm 打开 `healthlens-agent` 目录。
+2. 选择 Python 3.10+ 解释器，推荐 `.venv-healthlens`。
+3. 在 Terminal 安装核心依赖：
+
+```bash
+pip install -r requirements.txt
+```
+
+如果下载依赖时出现证书问题，可执行：
+
+```bash
+bash scripts/install_macos.sh
+```
+
+4. 直接运行 `main.py`，或使用：
+
+```bash
+python main.py
+```
+
+5. 浏览器打开 `http://127.0.0.1:8000`。
+
+## 输入格式
+
+文本报告可以直接上传，也可以粘贴到页面。结构化 JSON 推荐格式：
+
+```json
+{
+  "patient": {
+    "name": "示例用户",
+    "sex": "男",
+    "age": 35,
+    "exam_date": "2026-09-20"
+  },
+  "metrics": [
+    {
+      "name": "空腹血糖",
+      "value": 6.4,
+      "unit": "mmol/L",
+      "reference_range": "3.9-6.1"
+    }
+  ]
+}
+```
+
+CSV 至少应包含 `name`、`value`、`unit`、`reference_range` 列。支持的同义字段包括 `metric/item`、`result` 和 `reference/ref_range`。
+
+## API
+
+- `GET /api/health`：服务、编排引擎和工具状态
+- `GET /api/sample`：示例体检报告
+- `GET /api/metrics/catalog`：支持的指标目录
+- `POST /api/analyze/text`：分析文本
+- `POST /api/analyze/upload`：上传并分析文件
+- `GET /api/reports`：最近报告
+- `GET /api/reports/{report_id}`：报告详情
+- `GET /api/reports/{report_id}/markdown`：下载 Markdown
+
+## MCP Server
+
+安装可选依赖后启动：
+
+```bash
+pip install -r requirements-optional.txt
+python mcp_server.py
+```
+
+当前 MCP 工具：
+
+- `get_reference_range`
+- `search_medical_knowledge`
+- `list_saved_reports`
+- `get_saved_report`
+- `get_metric_catalog`
+- `analyze_checkup_report`
+- `export_report_markdown`
+
+## 测试与稳定性验证
+
+运行自动化测试：
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+连续运行 100 次本地确定性分析并检查指标数量、异常数量、Agent 轨迹和耗时：
+
+```bash
+python scripts/verify_runs.py --runs 100
+```
+
+示例报告当前结果：
+
+- 12 类指标
+- 6 项异常指标
+- 1 项重点提醒
+- 100 次连续执行成功率 100%
+
+## 可选配置
+
+复制 `.env.example` 为 `.env`：
+
+```bash
+MAX_UPLOAD_MB=15
+USE_REAL_LLM=true
+OPENAI_API_KEY=your-api-key
+OPENAI_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini
+VISION_MODEL=gpt-4o-mini
+USE_PADDLE_OCR=true
+```
+
+说明：
+
+- `USE_REAL_LLM=true` 且提供 API Key 后，图片上传会优先调用多模态模型。
+- PaddleOCR、Milvus、Redis、PostgreSQL 以及 MCP 依赖位于 `requirements-optional.txt`。
+- 未配置外部模型时，文本、JSON、CSV 和带文本层的 PDF 仍可完整分析。
+
+## Docker
+
+构建并启动 Web 服务：
+
+```bash
+docker compose up --build app
+```
+
+启用 PostgreSQL、Redis 和 Milvus：
+
+```bash
+docker compose --profile infra --profile milvus up --build
+```
+
+## 项目结构
+
+```text
+healthlens-agent/
+├── app/
+│   ├── agents.py        # Extraction / Knowledge / Trend / Safety / Writer
+│   ├── api.py           # FastAPI 接口与上传保护
+│   ├── config.py        # 环境配置
+│   ├── knowledge.py     # 本地医学知识检索
+│   ├── models.py        # Pydantic 数据模型与 Agent 轨迹
+│   ├── parser.py        # 文本、JSON、CSV、PDF、OCR 解析
+│   ├── pipeline.py      # LangGraph 多 Agent 状态图
+│   ├── storage.py       # SQLite 持久化
+│   └── tools.py         # LangChain Tool 与共享工具注册
+├── data/
+├── scripts/
+│   └── verify_runs.py   # 100 次连续运行验证
+├── static/              # Web 前端
+├── tests/
+├── main.py
+└── mcp_server.py
+```
+
+## 医疗边界
+
+本项目只用于帮助理解体检报告、整理指标和提供健康教育信息，不构成疾病诊断、治疗建议或处方。真实业务中应使用脱敏数据，实施访问控制、审计日志、数据加密和本地化模型部署，并遵守个人信息保护及医疗数据相关要求。

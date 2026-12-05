@@ -1,0 +1,10 @@
+{
+  "空腹血糖": {"value": 6.0, "unit": "mmol/L", "date": "2025-09-15"},
+  "总胆固醇": {"value": 5.4, "unit": "mmol/L", "date": "2025-09-15"},
+  "甘油三酯": {"value": 2.0, "unit": "mmol/L", "date": "2025-09-15"},
+  "低密度脂蛋白": {"value": 3.6, "unit": "mmol/L", "date": "2025-09-15"},
+  "尿酸": {"value": 405, "unit": "umol/L", "date": "2025-09-15"},
+  "血压": {"value": 132, "unit": "mmHg", "date": "2025-09-15"},
+  "BMI": {"value": 25.6, "unit": "kg/m2", "date": "2025-09-15"}
+}
+

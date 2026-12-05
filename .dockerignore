@@ -1,0 +1,10 @@
+.git
+.idea
+.venv
+.venv-healthlens
+.pytest_cache
+__pycache__
+*.py[cod]
+.env
+data/healthlens.db
+data/uploads

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#081a2d"/>
+  <circle cx="29" cy="29" r="16" fill="none" stroke="#5ed2e6" stroke-width="3"/>
+  <path d="M41 41 52 52" stroke="#5ed2e6" stroke-width="4" stroke-linecap="round"/>
+  <text x="29" y="34" fill="#f4f9ff" font-family="Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle">HL</text>
+</svg>
