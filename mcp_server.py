@@ -13,15 +13,12 @@ except ImportError:
 from app.config import get_settings
 from app.knowledge import MedicalKnowledgeBase
 from app.pipeline import pipeline
-from app.storage import ReportRepository
+from app.repository_factory import create_report_repository
 
 
 settings = get_settings()
 knowledge = MedicalKnowledgeBase(settings.data_dir / "medical_knowledge.json")
-repository = ReportRepository(
-    settings.database_path,
-    encryption_secret=settings.data_encryption_key or settings.patient_identity_secret,
-)
+repository = create_report_repository(settings)
 mcp = FastMCP("HealthLens Medical Tools")
 
 

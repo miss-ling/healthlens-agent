@@ -8,4 +8,3 @@ paddlepaddle>=3.0
 # Optional infrastructure
 pymilvus>=2.4
 redis>=5.0
-psycopg[binary]>=3.2

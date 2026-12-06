@@ -9,10 +9,12 @@ from fastapi import UploadFile
 try:
     from langgraph.graph import END, START, StateGraph
     from langgraph.checkpoint.sqlite import SqliteSaver
+    from langgraph.checkpoint.postgres import PostgresSaver
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 except ImportError:  # pragma: no cover - requirements install the real graph runtime
     END = START = StateGraph = None  # type: ignore[assignment]
     SqliteSaver = None  # type: ignore[assignment]
+    PostgresSaver = None  # type: ignore[assignment]
     JsonPlusSerializer = None  # type: ignore[assignment]
 
 from app.agents import (
@@ -32,7 +34,7 @@ from app.models import (
     PatientInfo,
 )
 from app.parser import ReportParser
-from app.storage import ReportRepository
+from app.repository_factory import Repository, create_report_repository
 from app.tools import MedicalToolbox, ToolExecutionPolicy
 
 
@@ -58,20 +60,15 @@ class HealthLensPipeline:
     def __init__(
         self,
         settings: Settings | None = None,
-        repository: ReportRepository | None = None,
+        repository: Repository | None = None,
     ):
         self.settings = settings or get_settings()
         self.knowledge = MedicalKnowledgeBase(
             self.settings.data_dir / "medical_knowledge.json"
         )
-        self.repository = repository or ReportRepository(
-            self.settings.database_path,
-            encryption_secret=(
-                self.settings.data_encryption_key
-                or self.settings.patient_identity_secret
-            ),
-        )
+        self.repository = repository or create_report_repository(self.settings)
         self._checkpoint_connection: sqlite3.Connection | None = None
+        self._postgres_checkpoint_context = None
         self.checkpointer = self._build_checkpointer()
         self.toolbox = MedicalToolbox(
             knowledge=self.knowledge,
@@ -149,6 +146,19 @@ class HealthLensPipeline:
             raise
 
     def _build_checkpointer(self):
+        if self.settings.postgres_enabled:
+            if PostgresSaver is None or not self.settings.database_url:
+                return None
+            try:
+                context = PostgresSaver.from_conn_string(self.settings.database_url)
+                saver = context.__enter__()
+                saver.serde = self._checkpoint_serializer()
+                saver.setup()
+                self._postgres_checkpoint_context = context
+                return saver
+            except Exception:
+                self._postgres_checkpoint_context = None
+                return None
         if SqliteSaver is None:
             return None
         try:
@@ -159,16 +169,10 @@ class HealthLensPipeline:
                 timeout=10,
             )
             self._checkpoint_connection.execute("PRAGMA journal_mode=WAL")
-            serializer = JsonPlusSerializer(
-                allowed_msgpack_modules=[
-                    ("app.models", "PatientInfo"),
-                    ("app.models", "MetricObservation"),
-                    ("app.models", "ToolCallRecord"),
-                    ("app.models", "AgentTraceStep"),
-                    ("app.models", "AnalysisResult"),
-                ]
+            saver = SqliteSaver(
+                self._checkpoint_connection,
+                serde=self._checkpoint_serializer(),
             )
-            saver = SqliteSaver(self._checkpoint_connection, serde=serializer)
             saver.setup()
             return saver
         except Exception:
@@ -176,6 +180,18 @@ class HealthLensPipeline:
                 self._checkpoint_connection.close()
                 self._checkpoint_connection = None
             return None
+
+    @staticmethod
+    def _checkpoint_serializer():
+        return JsonPlusSerializer(
+            allowed_msgpack_modules=[
+                ("app.models", "PatientInfo"),
+                ("app.models", "MetricObservation"),
+                ("app.models", "ToolCallRecord"),
+                ("app.models", "AgentTraceStep"),
+                ("app.models", "AnalysisResult"),
+            ]
+        )
 
     def _build_graph(self):
         if StateGraph is None:
@@ -344,6 +360,9 @@ class HealthLensPipeline:
         return payload
 
     def close(self) -> None:
+        if self._postgres_checkpoint_context is not None:
+            self._postgres_checkpoint_context.__exit__(None, None, None)
+            self._postgres_checkpoint_context = None
         if self._checkpoint_connection is not None:
             self._checkpoint_connection.close()
             self._checkpoint_connection = None

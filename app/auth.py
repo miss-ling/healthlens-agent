@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timedelta
 
 from app.models import PatientAccount, PatientLoginResponse
-from app.storage import ReportRepository
+from app.repository_factory import Repository
 
 
 class AuthenticationError(Exception):
@@ -19,7 +19,7 @@ class AuthenticationError(Exception):
 class PatientAuthService:
     def __init__(
         self,
-        repository: ReportRepository,
+        repository: Repository,
         identity_secret: str,
         session_ttl_hours: int,
     ):

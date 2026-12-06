@@ -125,6 +125,7 @@ def health():
         "milvus": settings.use_milvus,
         "orchestration": "langgraph" if pipeline.graph_enabled else "fallback",
         "workflow_checkpoints": pipeline.checkpointer is not None,
+        "storage_backend": "postgresql" if settings.postgres_enabled else "sqlite",
         "patient_login_required": True,
         "reviewer_token_required": bool(settings.reviewer_token),
         "agents": [

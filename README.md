@@ -8,7 +8,8 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - LangGraph、LangChain Core Tool
 - OpenAI 兼容接口、PaddleOCR 可选接入
 - PyMuPDF、Pillow
-- SQLite、LangGraph SQLite Checkpointer、Repository 模式
+- PostgreSQL、LangGraph PostgreSQL Checkpointer、Repository 模式
+- SQLite 作为无 PostgreSQL 环境下的本地开发回退
 - MCP、Docker、Docker Compose
 - 原生 HTML/CSS/JavaScript 前端
 
@@ -31,12 +32,12 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
           |
    PersistenceAgent
           |
-   SQLite + Web + MCP
+   PostgreSQL + Web + MCP
 ```
 
 所有 Agent 通过同一个 `PipelineState` 传递患者信息、指标、警告、Markdown 报告、安全提示和执行轨迹。知识查询与历史读取统一经过 `MedicalToolbox`，同时暴露为 LangChain `StructuredTool` 和 MCP 工具。
 
-每次分析会创建独立 `workflow_id`，LangGraph 节点状态写入 SQLite Checkpointer，
+每次分析会创建独立 `workflow_id`，LangGraph 节点状态写入 PostgreSQL Checkpointer，
 用于运行轨迹和恢复；报告、工作流状态和人工复核记录按患者标识隔离。
 
 ### Agent 职责
@@ -46,7 +47,7 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - `TrendAnalysisAgent`：读取最近一次历史报告，计算数值变化、变化百分比和上升/下降/稳定趋势。
 - `ReportWriterAgent`：生成概览、指标表格、重点说明和 Markdown 报告。
 - `SafetyAgent`：拦截并改写诊断性、处方性措辞，追加医疗安全提示。
-- `PersistenceAgent`：将结构化结果、来源和执行轨迹写入 SQLite。
+- `PersistenceAgent`：将结构化结果、来源和执行轨迹写入 Repository。
 
 ## 功能
 
@@ -61,7 +62,7 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - 患者使用手机号和姓名登录，报告、趋势和最近记录按 `patient_id` 隔离。
 - 手机号只保存带服务端密钥的 HMAC 哈希和脱敏号码，不保存明文手机号。
 - 会话使用随机 Token，数据库只保存 Token 哈希；浏览器通过 HttpOnly Cookie 保持登录，并支持过期与退出失效。
-- 报告正文、文件名和复核原因在写入 SQLite 前使用 Fernet 对称加密。
+- 报告正文、文件名和复核原因在写入业务数据库前使用 Fernet 对称加密。
 - 示例历史默认关闭，只有显式设置 `allow_demo_history=true` 时才用于演示趋势。
 - 重点指标自动进入人工复核队列，并记录审核人、结论、备注和审核时间。
 - 工具执行支持调用者范围限制、超时和结构化异常记录。
@@ -166,6 +167,16 @@ python mcp_server.py
 python -m unittest discover -s tests -v
 ```
 
+运行 PostgreSQL 集成测试：
+
+```bash
+docker compose up -d postgres
+TEST_DATABASE_URL=postgresql://healthlens:healthlens@127.0.0.1:5432/healthlens \
+python -m pytest tests/test_postgres_storage.py -q
+```
+
+未设置 `TEST_DATABASE_URL` 时，PostgreSQL 集成测试会自动跳过。
+
 连续运行 100 次本地确定性分析并检查指标数量、异常数量、Agent 轨迹和耗时：
 
 ```bash
@@ -178,7 +189,7 @@ python scripts/verify_runs.py --runs 100
 - 6 项异常指标
 - 1 项重点提醒
 - 100 次连续执行成功率 100%
-- 22 项自动化测试
+- 24 项默认自动化测试，另有 2 项 PostgreSQL 集成测试按环境启用
 
 ## 可选配置
 
@@ -210,7 +221,7 @@ USE_PADDLE_OCR=true
 - `REVIEWER_TOKEN` 用于限制人工复核接口，审核人身份通过 `X-Reviewer-ID` 传入。
 - `TOOL_TIMEOUT_SECONDS` 控制单次工具调用的最长执行时间。
 - 手机号和姓名登录用于患者档案区分，不构成高强度实名认证；企业部署应接入统一登录、短信验证或医疗身份系统。
-- PaddleOCR、Milvus、Redis、PostgreSQL 以及 MCP 依赖位于 `requirements-optional.txt`。
+- PaddleOCR、Milvus、Redis 以及 MCP 依赖位于 `requirements-optional.txt`。
 - 未配置外部模型时，文本、JSON、CSV 和带文本层的 PDF 仍可完整分析。
 
 ## Docker
@@ -221,7 +232,8 @@ USE_PADDLE_OCR=true
 docker compose up --build app
 ```
 
-启用 PostgreSQL、Redis 和 Milvus：
+Docker Compose 默认同时启动 PostgreSQL 16，并将应用切换为 PostgreSQL 模式。
+启用 Redis 和 Milvus：
 
 ```bash
 docker compose --profile infra --profile milvus up --build
@@ -229,17 +241,15 @@ docker compose --profile infra --profile milvus up --build
 
 ## PostgreSQL 迁移
 
-当前默认使用 SQLite 方便本地运行。安装可选依赖后，可将患者、会话、
-报告、工作流和审计记录迁移到 PostgreSQL：
+运行时通过 `DATABASE_BACKEND=postgres` 和 `DATABASE_URL` 使用 PostgreSQL。
+如果需要迁移旧版 SQLite 数据，可执行：
 
 ```bash
-pip install -r requirements-optional.txt
 DATABASE_URL=postgresql://healthlens:healthlens@127.0.0.1:5432/healthlens \
 python scripts/migrate_sqlite_to_postgres.py
 ```
 
-迁移脚本会保留已经加密的报告字段。生产环境还需要将 Repository 和
-LangGraph Checkpointer 切换到 PostgreSQL 实现。
+迁移脚本会保留已经加密的报告字段。SQLite 仅在未配置 PostgreSQL 时作为本地开发回退。
 
 ## 项目结构
 

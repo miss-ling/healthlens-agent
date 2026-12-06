@@ -9,7 +9,7 @@ from langchain_core.tools import StructuredTool
 
 from app.knowledge import MedicalKnowledgeBase
 from app.models import MetricObservation, ToolCallRecord
-from app.storage import ReportRepository
+from app.repository_factory import Repository
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class MedicalToolbox:
     def __init__(
         self,
         knowledge: MedicalKnowledgeBase,
-        repository: ReportRepository,
+        repository: Repository,
         history_file: Path,
     ):
         self.knowledge = knowledge

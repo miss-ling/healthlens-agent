@@ -5,8 +5,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 STATIC_DIR = BASE_DIR / "static"
 DATABASE_PATH = DATA_DIR / "healthlens.db"
@@ -45,7 +48,7 @@ def env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "HealthLens Agent"
-    app_version: str = "1.2.0"
+    app_version: str = "1.3.0"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     max_upload_bytes: int = 15 * 1024 * 1024
@@ -53,6 +56,8 @@ class Settings:
     data_encryption_key: str = ""
     session_ttl_hours: int = 12
     session_cookie_secure: bool = False
+    database_backend: str = "sqlite"
+    database_url: str = ""
     reviewer_token: str = ""
     tool_timeout_seconds: float = 5.0
     use_real_llm: bool = False
@@ -74,6 +79,10 @@ class Settings:
     def real_llm_ready(self) -> bool:
         return self.use_real_llm and bool(self.openai_api_key)
 
+    @property
+    def postgres_enabled(self) -> bool:
+        return self.database_backend.lower() == "postgres"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
@@ -88,6 +97,11 @@ def get_settings() -> Settings:
         data_encryption_key=os.getenv("DATA_ENCRYPTION_KEY", ""),
         session_ttl_hours=env_int("SESSION_TTL_HOURS", 12),
         session_cookie_secure=env_bool("SESSION_COOKIE_SECURE"),
+        database_backend=(
+            os.getenv("DATABASE_BACKEND")
+            or ("postgres" if os.getenv("DATABASE_URL") else "sqlite")
+        ),
+        database_url=os.getenv("DATABASE_URL", ""),
         reviewer_token=os.getenv("REVIEWER_TOKEN", ""),
         tool_timeout_seconds=float(os.getenv("TOOL_TIMEOUT_SECONDS", "5")),
         use_real_llm=env_bool("USE_REAL_LLM"),
