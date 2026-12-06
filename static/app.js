@@ -1,9 +1,12 @@
 const state = {
   result: null,
+  reports: [],
   loading: false,
+  metricFilter: "all",
 };
 
-const $ = (selector) => document.querySelector(selector);
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const statusText = {
   low: "偏低",
@@ -13,17 +16,11 @@ const statusText = {
 };
 
 const trendText = {
-  up: "上升",
-  down: "下降",
-  stable: "稳定",
-  new: "暂无历史",
+  up: "较上次上升",
+  down: "较上次下降",
+  stable: "与上次接近",
+  new: "首次记录",
   unavailable: "暂无历史",
-};
-
-const traceStatusText = {
-  completed: "完成",
-  warning: "需关注",
-  fallback: "已降级",
 };
 
 async function checkHealth() {
@@ -31,24 +28,22 @@ async function checkHealth() {
     const response = await fetch("/api/health", { cache: "no-store" });
     if (!response.ok) throw new Error("health check failed");
     const data = await response.json();
-    $("#serviceStatus").classList.add("online");
-    $("#serviceText").textContent = data.real_llm ? "真实模型可用" : "本地规则模式";
-    $("#modePill").textContent =
-      data.orchestration === "langgraph" ? "LangGraph 编排" : "兼容模式";
+    $("#serviceState").classList.add("online");
+    $("#serviceState").textContent = data.real_llm ? "智能解读已就绪" : "基础解读模式";
   } catch {
-    $("#serviceStatus").classList.remove("online");
-    $("#serviceText").textContent = "服务不可用";
-    $("#modePill").textContent = "离线";
+    $("#serviceState").classList.remove("online");
+    $("#serviceState").textContent = "服务暂时不可用";
   }
 }
 
-async function loadSample() {
+async function useSample() {
   const response = await fetch("/api/sample", { cache: "no-store" });
   if (!response.ok) throw new Error("示例报告加载失败");
   const data = await response.json();
   $("#reportText").value = data.text;
   $("#inputSource").textContent = "示例报告";
   updateTextStats();
+  await analyzeText(data.text, "sample-report.txt");
 }
 
 async function analyzeText(text, filename = "manual-report.txt") {
@@ -61,10 +56,21 @@ async function analyzeText(text, filename = "manual-report.txt") {
 }
 
 async function analyzeUpload(file) {
-  const allowed = [".txt", ".md", ".json", ".csv", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp"];
+  const allowed = [
+    ".txt",
+    ".md",
+    ".json",
+    ".csv",
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".bmp",
+  ];
   const suffix = `.${file.name.split(".").pop().toLowerCase()}`;
   if (!allowed.includes(suffix)) {
-    throw new Error("请选择文本、JSON、CSV、PDF 或图片文件");
+    throw new Error("暂不支持这个文件，请上传 PDF、图片、TXT、JSON 或 CSV");
   }
   if (file.size > 15 * 1024 * 1024) {
     throw new Error("文件不能超过 15 MB");
@@ -86,26 +92,28 @@ async function handleAnalysisResponse(response) {
     throw new Error(await readError(response));
   }
   state.result = await response.json();
+  state.metricFilter = "all";
   renderResult(state.result);
-  await loadHistory();
+  await loadReports();
+  $("#resultContent").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 async function readError(response) {
   try {
     const payload = await response.json();
-    return payload.detail || "请求处理失败";
+    return payload.detail || "暂时无法完成解读，请稍后再试";
   } catch {
-    return `请求处理失败（HTTP ${response.status}）`;
+    return `暂时无法完成解读（HTTP ${response.status}）`;
   }
 }
 
 function renderResult(result) {
   $("#emptyState").classList.add("hidden");
+  $("#loadingState").classList.add("hidden");
   $("#resultContent").classList.remove("hidden");
-  document.body.classList.add("has-result");
-  $("#patientTitle").textContent = `${result.patient.name} · ${result.patient.exam_date || "体检报告"}`;
+  $("#patientTitle").textContent =
+    `${result.patient.name} · ${result.patient.exam_date || "体检报告"}`;
   $("#resultSummary").textContent = result.overall_summary;
-  $("#reportId").textContent = `ID ${result.report_id}`;
   $("#patientMeta").innerHTML = [
     result.patient.sex !== "未填写" ? result.patient.sex : "",
     result.patient.age !== null ? `${result.patient.age} 岁` : "",
@@ -117,83 +125,81 @@ function renderResult(result) {
   $("#metricCount").textContent = result.metrics.length;
   $("#abnormalCount").textContent = result.abnormal_count;
   $("#attentionCount").textContent = result.attention_count;
-  $("#engineLabel").textContent =
-    result.engine === "langgraph" ? "LangGraph 状态图" : "顺序执行兼容模式";
+  $("#attentionSummary").textContent = `${result.abnormal_count} 项`;
 
-  $("#metricTable").innerHTML = result.metrics
-    .map((metric) => {
-      const change =
-        metric.change_percent === null || metric.change_percent === undefined
-          ? ""
-          : ` ${formatSigned(metric.change_percent)}%`;
-      return `
-        <tr>
-          <td>${escapeHtml(metric.name)}</td>
-          <td>${escapeHtml(metric.raw_value)} ${escapeHtml(metric.unit)}</td>
-          <td>${escapeHtml(metric.reference_text)}</td>
-          <td><span class="badge badge-${escapeHtml(metric.status)}">${statusText[metric.status] || "待确认"}</span></td>
-          <td class="trend-${escapeHtml(metric.trend)}">${trendText[metric.trend] || "暂无历史"}${change}</td>
-        </tr>
-      `;
-    })
-    .join("");
-
-  renderTrace(result.agent_trace || []);
-  renderDetails(result.metrics);
+  renderAttention(result.metrics);
+  renderMetricList(result.metrics);
   renderNotes(result);
+  updateFilterButtons();
 }
 
-function renderTrace(trace) {
-  const container = $("#agentTrace");
-  if (!trace.length) {
-    container.innerHTML = '<span class="source-line">本次请求未生成执行轨迹</span>';
-    return;
-  }
-  container.innerHTML = trace
-    .map((step, index) => {
-      const toolCount = step.tool_calls?.length || 0;
-      const toolLabel = toolCount ? `${toolCount} 次工具调用` : "状态传递";
-      return `
-        <div class="trace-step trace-${escapeHtml(step.status)}">
-          <span class="trace-index">${String(index + 1).padStart(2, "0")}</span>
-          <div class="trace-copy">
-            <div class="trace-title">
-              <strong>${escapeHtml(step.agent)}</strong>
-              <span class="trace-state">${escapeHtml(traceStatusText[step.status] || step.status)}</span>
-            </div>
-            <p>${escapeHtml(step.action)}</p>
-            <small>${escapeHtml(step.detail)} · ${escapeHtml(toolLabel)}</small>
-          </div>
-          <span class="trace-time">${Number(step.duration_ms || 0)} ms</span>
+function renderAttention(metrics) {
+  const attention = metrics
+    .filter((metric) => metric.status !== "normal")
+    .sort((first, second) => {
+      const firstPriority = first.severity === "attention" ? 0 : 1;
+      const secondPriority = second.severity === "attention" ? 0 : 1;
+      return firstPriority - secondPriority;
+    });
+  const target = $("#attentionList");
+  if (!attention.length) {
+    target.innerHTML = `
+      <div class="positive-state">
+        <span aria-hidden="true">✓</span>
+        <div>
+          <strong>本次没有明显偏离参考范围的指标</strong>
+          <p>仍建议结合完整报告、既往病史和医生意见综合理解。</p>
         </div>
-      `;
-    })
-    .join("");
-}
-
-function renderDetails(metrics) {
-  const template = $("#metricDetailTemplate");
-  const important = metrics.filter((metric) => metric.status !== "normal");
-  if (!important.length) {
-    $("#metricDetails").innerHTML =
-      '<div class="note-item">本次指标均在报告参考区间内，建议结合医生意见综合理解。</div>';
+      </div>
+    `;
     return;
   }
-  $("#metricDetails").replaceChildren(
-    ...important.map((metric) => {
-      const node = template.content.firstElementChild.cloneNode(true);
-      node.querySelector(".detail-name").textContent = metric.name;
-      node.querySelector(".detail-status").textContent = statusText[metric.status] || "待确认";
-      node.querySelector(".detail-status").classList.add(`status-${metric.status}`);
-      node.querySelector(".detail-summary").textContent = metric.explanation;
-      node.querySelector(".detail-factors").textContent =
-        metric.possible_factors.join("、") || "需结合个体情况判断";
-      node.querySelector(".detail-followup").textContent = metric.follow_up;
-      node.querySelector(".source-line").textContent =
-        `来源：${metric.sources.join("；") || "报告原始参考范围"}`;
-      return node;
-    }),
+  target.replaceChildren(
+    ...attention.slice(0, 4).map((metric) => createMetricCard(metric, true)),
   );
+}
+
+function renderMetricList(metrics) {
+  const filtered =
+    state.metricFilter === "attention"
+      ? metrics.filter((metric) => metric.status !== "normal")
+      : metrics;
+  const target = $("#metricList");
+  if (!filtered.length) {
+    target.innerHTML = '<div class="metric-empty">当前筛选下没有指标</div>';
+    return;
+  }
+  target.replaceChildren(
+    ...filtered.map((metric) => createMetricCard(metric, false)),
+  );
+}
+
+function createMetricCard(metric, compact) {
+  const template = $("#metricCardTemplate");
+  const card = template.content.firstElementChild.cloneNode(true);
+  const status = $(".metric-status", card);
+  status.textContent = statusText[metric.status] || "待确认";
+  status.classList.add(`status-${metric.status}`);
+  $(".metric-name", card).textContent = metric.name;
+  $(".metric-value", card).textContent =
+    `${metric.raw_value}${metric.unit ? ` ${metric.unit}` : ""}`;
+  $(".metric-reference", card).textContent =
+    `参考范围：${metric.reference_text || "请以原报告为准"}`;
+  $(".metric-trend", card).textContent =
+    trendText[metric.trend] || "暂无历史";
+  $(".metric-summary", card).textContent =
+    metric.explanation || "该项指标需要结合完整报告进行理解。";
+  $(".metric-factors", card).textContent =
+    metric.possible_factors?.join("、") || "需结合个人情况综合判断";
+  $(".metric-followup", card).textContent =
+    metric.follow_up || "如有疑问，请携带原始报告咨询医生。";
+  $(".metric-source", card).textContent =
+    `资料来源：${metric.sources?.join("；") || "体检报告参考范围"}`;
+  if (compact) {
+    card.classList.add("compact");
+    $("details", card)?.remove();
+  }
+  return card;
 }
 
 function renderNotes(result) {
@@ -203,32 +209,41 @@ function renderNotes(result) {
     .join("");
 }
 
-async function loadHistory() {
+function updateFilterButtons() {
+  $$("[data-filter]").forEach((button) => {
+    button.classList.toggle(
+      "active",
+      button.dataset.filter === state.metricFilter,
+    );
+  });
+}
+
+async function loadReports() {
   try {
     const response = await fetch("/api/reports", { cache: "no-store" });
-    if (!response.ok) throw new Error("历史记录加载失败");
-    const reports = await response.json();
-    $("#historyCount").textContent = String(reports.length);
-    $("#historyList").innerHTML = reports.length
-      ? reports
+    if (!response.ok) throw new Error("最近报告加载失败");
+    state.reports = await response.json();
+    $("#historyCount").textContent = `${state.reports.length} 份`;
+    $("#historyList").innerHTML = state.reports.length
+      ? state.reports
           .map(
             (report) => `
               <button class="history-item" type="button" data-report-id="${escapeHtml(report.report_id)}">
                 <span class="history-file">
                   <strong>${escapeHtml(report.filename)}</strong>
-                  <small>${formatReportDate(report.created_at)}</small>
+                  <small>${escapeHtml(formatReportDate(report.created_at))}</small>
                 </span>
-                <span class="history-stats">
-                  <i>${Number(report.abnormal_count)}</i> 异常
-                  <i>${Number(report.attention_count)}</i> 重点
+                <span class="history-summary">
+                  ${Number(report.abnormal_count)} 项需关注
                 </span>
+                <span class="history-open">查看 <i aria-hidden="true"></i></span>
               </button>
             `,
           )
           .join("")
-      : '<div class="history-empty">暂无历史报告</div>';
+      : '<div class="history-empty">还没有解读过体检报告</div>';
 
-    document.querySelectorAll("[data-report-id]").forEach((button) => {
+    $$("[data-report-id]", $("#historyList")).forEach((button) => {
       button.addEventListener("click", () => openReport(button.dataset.reportId));
     });
   } catch (error) {
@@ -237,16 +252,15 @@ async function loadHistory() {
 }
 
 async function openReport(reportId) {
-  setBusy(true, "读取历史报告");
   try {
     const response = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
     if (!response.ok) throw new Error(await readError(response));
     state.result = await response.json();
+    state.metricFilter = "all";
     renderResult(state.result);
+    $("#resultContent").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     showToast(error.message, "error");
-  } finally {
-    setBusy(false);
   }
 }
 
@@ -263,14 +277,21 @@ function downloadMarkdown() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function setBusy(loading, label = "分析中") {
+function setLoading(loading, title = "正在识别体检指标") {
   state.loading = loading;
-  $("#analyzeButton").disabled = loading;
-  $("#sampleButton").disabled = loading;
   $("#uploadButton").disabled = loading;
-  $("#analyzeButton").textContent = loading ? `${label}…` : "开始分析";
-  document.querySelector(".result-panel").setAttribute("aria-busy", String(loading));
+  $("#sampleButton").disabled = loading;
+  $("#analyzeButton").disabled = loading;
+  $("#analyzeButton").textContent = loading ? "正在解读…" : "解读粘贴内容";
+  $("#loadingTitle").textContent = title;
   document.body.classList.toggle("is-loading", loading);
+  if (loading) {
+    $("#emptyState").classList.add("hidden");
+    $("#resultContent").classList.add("hidden");
+    $("#loadingState").classList.remove("hidden");
+  } else {
+    $("#loadingState").classList.add("hidden");
+  }
 }
 
 function showToast(message, type = "info") {
@@ -288,16 +309,12 @@ function updateTextStats() {
   $("#textStats").textContent = `${text.length} 字符`;
 }
 
-function formatSigned(value) {
-  const number = Number(value);
-  return `${number > 0 ? "+" : ""}${number.toFixed(1)}`;
-}
-
 function formatReportDate(value) {
   if (!value) return "时间未知";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value).slice(0, 16);
   return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -315,64 +332,71 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-async function runAction(action, label) {
+async function runTask(action, title) {
   if (state.loading) return;
-  setBusy(true, label);
+  setLoading(true, title);
   try {
     await action();
   } catch (error) {
-    showToast(error.message || "操作失败", "error");
+    if (state.result) {
+      renderResult(state.result);
+    } else {
+      $("#emptyState").classList.remove("hidden");
+    }
+    showToast(error.message || "操作失败，请稍后再试", "error");
   } finally {
-    setBusy(false);
+    setLoading(false);
   }
 }
 
-$("#sampleButton").addEventListener("click", () => runAction(loadSample, "加载中"));
 $("#uploadButton").addEventListener("click", () => $("#fileInput").click());
 $("#fileInput").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
-  if (file) await runAction(() => analyzeUpload(file), "解析文件");
+  if (file) await runTask(() => analyzeUpload(file), "正在读取你的体检报告");
   event.target.value = "";
+});
+$("#sampleButton").addEventListener("click", () => {
+  runTask(useSample, "正在载入示例报告");
 });
 $("#analyzeButton").addEventListener("click", () => {
   const text = $("#reportText").value.trim();
   if (!text) {
-    showToast("请先加载示例或输入体检报告文本", "error");
+    showToast("请先粘贴体检报告内容", "error");
     return;
   }
-  runAction(() => analyzeText(text), "多 Agent 分析");
+  runTask(() => analyzeText(text), "正在识别体检指标");
 });
 $("#downloadButton").addEventListener("click", downloadMarkdown);
-$("#clearButton").addEventListener("click", () => {
-  $("#reportText").value = "";
-  $("#inputSource").textContent = "手动输入";
-  updateTextStats();
-  $("#reportText").focus();
-});
 $("#reportText").addEventListener("input", () => {
   $("#inputSource").textContent = "手动输入";
   updateTextStats();
 });
+$$("[data-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.metricFilter = button.dataset.filter;
+    renderMetricList(state.result?.metrics || []);
+    updateFilterButtons();
+  });
+});
 
-const inputPanel = $(".input-panel");
+const uploadZone = $("#uploadButton");
 ["dragenter", "dragover"].forEach((eventName) => {
-  inputPanel.addEventListener(eventName, (event) => {
+  uploadZone.addEventListener(eventName, (event) => {
     event.preventDefault();
-    inputPanel.classList.add("is-dragging");
+    uploadZone.classList.add("dragging");
   });
 });
 ["dragleave", "drop"].forEach((eventName) => {
-  inputPanel.addEventListener(eventName, (event) => {
+  uploadZone.addEventListener(eventName, (event) => {
     event.preventDefault();
-    inputPanel.classList.remove("is-dragging");
+    uploadZone.classList.remove("dragging");
   });
 });
-inputPanel.addEventListener("drop", (event) => {
+uploadZone.addEventListener("drop", (event) => {
   const file = event.dataTransfer.files?.[0];
-  if (file) runAction(() => analyzeUpload(file), "解析文件");
+  if (file) runTask(() => analyzeUpload(file), "正在读取你的体检报告");
 });
 
 checkHealth();
-loadHistory();
-loadSample().catch((error) => showToast(error.message, "error"));
+loadReports();
 updateTextStats();

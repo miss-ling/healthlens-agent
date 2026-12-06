@@ -5,75 +5,85 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="HealthLens Agent 体检报告多 Agent 分析工作台"
+      content="上传体检报告，获得易懂的指标整理、健康提示与复查建议。"
     />
-    <title>HealthLens Agent · 体检报告智能分析</title>
+    <title>HealthLens · 体检报告解读</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="HealthLens 首页">
         <span class="brand-mark" aria-hidden="true">
           <span class="brand-ring"></span>
           <span class="brand-core">HL</span>
         </span>
         <span class="brand-copy">
           <strong>HealthLens</strong>
-          <small>Clinical Intelligence Workspace</small>
+          <small>体检报告解读</small>
         </span>
-      </div>
+      </a>
 
-      <div class="status-line" aria-label="服务状态">
-        <span id="modePill" class="mode-pill">初始化</span>
-        <span class="status-item">
-          <span id="serviceStatus" class="status-dot"></span>
-          <span id="serviceText">服务检查中</span>
+      <nav class="site-nav" aria-label="页面导航">
+        <a href="#report-upload">报告解读</a>
+        <a href="#recent-reports">最近记录</a>
+      </nav>
+
+      <div class="header-status">
+        <span class="privacy-badge">
+          <i></i>
+          本地处理
         </span>
+        <span id="serviceState" class="service-state">服务检查中</span>
       </div>
     </header>
 
-    <main class="workspace">
-      <aside class="input-panel">
-        <div class="panel-index">
-          <span>01</span>
-          <span>Report intake</span>
+    <main id="top">
+      <section class="page-welcome">
+        <span class="welcome-orbit orbit-one" aria-hidden="true"></span>
+        <span class="welcome-orbit orbit-two" aria-hidden="true"></span>
+        <div class="welcome-copy">
+          <span class="eyebrow">HEALTH REPORT ASSISTANT</span>
+          <h1>看懂体检报告，<br />知道下一步该关注什么。</h1>
+          <p>
+            上传体检报告后，我们会帮你整理指标、标记需要关注的项目，
+            用更易懂的方式说明结果，并给出复查与生活方式建议。
+          </p>
         </div>
+        <div class="welcome-points">
+          <span>
+            <i>01</i>
+            指标自动整理
+          </span>
+          <span>
+            <i>02</i>
+            异常项通俗解释
+          </span>
+          <span>
+            <i>03</i>
+            复查建议与报告下载
+          </span>
+        </div>
+      </section>
 
-        <div class="panel-heading">
-          <div>
-            <span class="section-label">体检报告输入</span>
-            <h1>创建结构化健康解读</h1>
+      <section class="consumer-workspace">
+        <section id="report-upload" class="upload-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="section-label">开始解读</span>
+              <h2>上传你的体检报告</h2>
+              <p>支持手机拍照或常见体检报告文件</p>
+            </div>
+            <span class="panel-badge">免费解读</span>
           </div>
-        </div>
 
-        <div class="editor-shell">
-          <div class="editor-toolbar">
-            <span class="editor-status">
-              <span class="editor-dot"></span>
-              <span id="inputSource">手动输入</span>
+          <button id="uploadButton" class="upload-zone" type="button">
+            <span class="upload-icon" aria-hidden="true">
+              <i></i>
             </span>
-            <span class="editor-format">TXT · JSON · CSV · PDF · IMG</span>
-          </div>
-          <textarea
-            id="reportText"
-            spellcheck="false"
-            aria-label="体检报告文本"
-            placeholder="在此粘贴体检报告内容，或将文件拖入当前区域"
-          ></textarea>
-        </div>
-
-        <div class="input-meta">
-          <span id="textStats">0 字符</span>
-          <span>文件上限 15 MB</span>
-        </div>
-
-        <div class="button-row">
-          <button id="sampleButton" class="secondary-button" type="button">
-            加载示例
-          </button>
-          <button id="uploadButton" class="secondary-button" type="button">
-            上传文件
+            <strong>点击选择体检报告</strong>
+            <span>或将文件拖到这里</span>
+            <small>PDF、图片、TXT、JSON、CSV · 最大 15 MB</small>
           </button>
           <input
             id="fileInput"
@@ -81,170 +91,193 @@
             accept=".txt,.md,.json,.csv,.pdf,.png,.jpg,.jpeg,.webp,.bmp"
             hidden
           />
-          <button id="clearButton" class="ghost-button" type="button">清空输入</button>
-          <button id="analyzeButton" class="primary-button" type="button">
-            开始分析
-          </button>
-        </div>
 
-        <section class="history-block">
-          <div class="block-heading">
-            <div>
-              <span class="block-title">最近报告</span>
-              <p>本机 SQLite 分析记录</p>
-            </div>
-            <span id="historyCount" class="history-count">0</span>
+          <div class="sample-row">
+            <span>还没有报告？</span>
+            <button id="sampleButton" class="text-button" type="button">
+              使用示例报告体验
+            </button>
           </div>
-          <div id="historyList" class="history-list"></div>
+
+          <details class="paste-panel">
+            <summary>
+              <span>也可以粘贴报告文字</span>
+              <i aria-hidden="true"></i>
+            </summary>
+            <div class="paste-body">
+              <div class="paste-toolbar">
+                <span id="inputSource">手动输入</span>
+                <span id="textStats">0 字符</span>
+              </div>
+              <textarea
+                id="reportText"
+                spellcheck="false"
+                aria-label="体检报告文本"
+                placeholder="将体检报告中的指标、数值和参考范围粘贴到这里"
+              ></textarea>
+              <button id="analyzeButton" class="primary-button" type="button">
+                解读粘贴内容
+              </button>
+            </div>
+          </details>
+
+          <div class="privacy-note">
+            <span class="privacy-icon" aria-hidden="true"></span>
+            <p>
+              报告默认保存在当前运行环境中，用于生成本次解读。
+              本服务提供健康信息整理，不替代医生诊断。
+            </p>
+          </div>
         </section>
 
-        <div class="privacy-note">
-          <span class="privacy-mark" aria-hidden="true"></span>
-          <span>报告默认保存在本地运行环境</span>
-        </div>
-      </aside>
-
-      <section class="result-panel">
-        <div id="emptyState" class="empty-state">
-          <div class="empty-visual" aria-hidden="true">
-            <span class="empty-grid"></span>
-            <span class="empty-lens"></span>
-            <span class="empty-letter">HL</span>
-          </div>
-          <span class="section-label">Analysis workspace</span>
-          <h2>等待报告进入分析流程</h2>
-          <p>完成输入后，系统将提取指标、注入医学知识、分析历史趋势并生成安全解读。</p>
-          <div class="empty-steps" aria-hidden="true">
-            <span><i>01</i> 指标提取</span>
-            <span><i>02</i> 知识增强</span>
-            <span><i>03</i> 趋势分析</span>
-            <span><i>04</i> 报告生成</span>
-          </div>
-        </div>
-
-        <div id="resultContent" class="result-content hidden">
-          <header class="result-header">
-            <div class="result-title-group">
-              <div class="result-overline">
-                <span class="section-label">分析结果</span>
-                <span id="reportId" class="report-id"></span>
-              </div>
-              <h2 id="patientTitle">体检报告</h2>
-              <div id="patientMeta" class="patient-meta"></div>
-              <p id="resultSummary"></p>
+        <section class="reading-panel">
+          <div id="emptyState" class="empty-state">
+            <div class="empty-visual" aria-hidden="true">
+              <span class="empty-grid"></span>
+              <span class="empty-lens"></span>
+              <span class="empty-letter">HL</span>
             </div>
-            <button
-              id="downloadButton"
-              class="secondary-button compact"
-              type="button"
-            >
-              下载 Markdown
-            </button>
-          </header>
-
-          <div class="stat-grid">
-            <article class="stat-card stat-primary">
-              <span class="stat-index">01</span>
-              <span class="stat-label">识别指标</span>
-              <strong id="metricCount">0</strong>
-              <small>Structured metrics</small>
-            </article>
-            <article class="stat-card stat-alert">
-              <span class="stat-index">02</span>
-              <span class="stat-label">异常指标</span>
-              <strong id="abnormalCount">0</strong>
-              <small>Outside reference</small>
-            </article>
-            <article class="stat-card stat-warning">
-              <span class="stat-index">03</span>
-              <span class="stat-label">重点提醒</span>
-              <strong id="attentionCount">0</strong>
-              <small>Priority review</small>
-            </article>
+            <span class="section-label">你的报告解读</span>
+            <h2>这里会显示易懂的健康摘要</h2>
+            <p>上传报告后，你会看到需要关注的指标、指标说明与下一步建议。</p>
+            <div class="empty-steps" aria-hidden="true">
+              <span><i>1</i> 上传报告</span>
+              <span><i>2</i> 自动整理</span>
+              <span><i>3</i> 查看建议</span>
+            </div>
           </div>
 
-          <section class="trace-section">
-            <div class="trace-heading">
-              <div>
-                <span class="block-title">Agent 执行链路</span>
-                <p>共享状态与工具调用轨迹</p>
-              </div>
-              <span id="engineLabel" class="engine-label">LangGraph</span>
+          <div id="loadingState" class="loading-state hidden">
+            <span class="loading-ring" aria-hidden="true"></span>
+            <span class="section-label">正在解读报告</span>
+            <h2 id="loadingTitle">正在识别体检指标</h2>
+            <p>我们会整理指标、参考范围和健康建议，请稍候。</p>
+            <div class="loading-steps" aria-hidden="true">
+              <span class="active">读取报告</span>
+              <span class="active">识别指标</span>
+              <span>生成建议</span>
             </div>
-            <div id="agentTrace" class="agent-trace"></div>
-          </section>
+          </div>
 
-          <section class="data-section">
-            <div class="block-heading">
-              <div>
-                <span class="block-title">指标矩阵</span>
-                <p>当前报告结构化结果与历史趋势</p>
-              </div>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>指标</th>
-                    <th>结果</th>
-                    <th>参考范围</th>
-                    <th>状态</th>
-                    <th>趋势</th>
-                  </tr>
-                </thead>
-                <tbody id="metricTable"></tbody>
-              </table>
-            </div>
-          </section>
-
-          <div class="details-grid">
-            <article class="detail-card detail-wide">
-              <div class="block-heading">
+          <div id="resultContent" class="result-content hidden">
+            <header class="result-header">
+              <div class="result-user">
+                <span class="result-avatar" aria-hidden="true">HL</span>
                 <div>
-                  <span class="block-title">指标说明</span>
-                  <p>可能影响因素与复查建议</p>
+                  <span class="section-label">你的健康摘要</span>
+                  <h2 id="patientTitle">体检报告</h2>
+                  <div id="patientMeta" class="patient-meta"></div>
                 </div>
               </div>
-              <div id="metricDetails" class="metric-details"></div>
-            </article>
-            <article class="detail-card detail-notes">
-              <div class="block-heading">
+              <button
+                id="downloadButton"
+                class="secondary-button compact"
+                type="button"
+              >
+                下载解读报告
+              </button>
+            </header>
+
+            <p id="resultSummary" class="result-summary"></p>
+
+            <div class="stat-grid">
+              <article>
+                <span>已整理指标</span>
+                <strong id="metricCount">0</strong>
+                <small>项</small>
+              </article>
+              <article class="stat-attention">
+                <span>需要关注</span>
+                <strong id="abnormalCount">0</strong>
+                <small>项</small>
+              </article>
+              <article class="stat-important">
+                <span>重点提醒</span>
+                <strong id="attentionCount">0</strong>
+                <small>项</small>
+              </article>
+            </div>
+
+            <section class="result-section">
+              <div class="section-heading">
                 <div>
-                  <span class="block-title">解析与安全提示</span>
-                  <p>数据质量与医疗边界</p>
+                  <span class="section-label">重点提示</span>
+                  <h3>本次最值得关注的项目</h3>
+                </div>
+                <span id="attentionSummary" class="section-count">0 项</span>
+              </div>
+              <div id="attentionList" class="attention-list"></div>
+            </section>
+
+            <section class="result-section">
+              <div class="section-heading">
+                <div>
+                  <span class="section-label">指标明细</span>
+                  <h3>逐项了解你的体检结果</h3>
+                </div>
+                <div class="metric-filter" role="group" aria-label="指标筛选">
+                  <button class="active" type="button" data-filter="all">全部</button>
+                  <button type="button" data-filter="attention">需关注</button>
+                </div>
+              </div>
+              <div id="metricList" class="metric-list"></div>
+            </section>
+
+            <section class="result-section notes-section">
+              <div class="section-heading">
+                <div>
+                  <span class="section-label">健康提示</span>
+                  <h3>阅读报告时请注意</h3>
                 </div>
               </div>
               <div id="safetyNotes" class="note-list"></div>
-            </article>
+            </section>
           </div>
+        </section>
+      </section>
+
+      <section id="recent-reports" class="recent-section">
+        <div class="section-heading">
+          <div>
+            <span class="section-label">最近记录</span>
+            <h2>查看之前解读过的报告</h2>
+          </div>
+          <span id="historyCount" class="section-count">0 份</span>
         </div>
+        <div id="historyList" class="history-list"></div>
       </section>
     </main>
 
-    <footer class="app-footer">
-      <span>HealthLens Agent · Multi-Agent Clinical Report Workspace</span>
-      <span>FastAPI · LangGraph · SQLite</span>
+    <footer class="site-footer">
+      <span>HealthLens · 体检报告解读</span>
+      <span>健康信息整理不构成医疗诊断或处方建议</span>
     </footer>
 
-    <template id="metricDetailTemplate">
-      <section class="metric-detail">
+    <template id="metricCardTemplate">
+      <article class="metric-card">
         <header>
-          <strong class="detail-name"></strong>
-          <span class="detail-status"></span>
+          <div>
+            <span class="metric-status"></span>
+            <strong class="metric-name"></strong>
+          </div>
+          <span class="metric-value"></span>
         </header>
-        <p class="detail-summary"></p>
-        <div class="detail-grid">
-          <div>
-            <span>可能影响因素</span>
-            <p class="detail-factors"></p>
-          </div>
-          <div>
-            <span>建议</span>
-            <p class="detail-followup"></p>
-          </div>
+        <div class="metric-meta">
+          <span class="metric-reference"></span>
+          <span class="metric-trend"></span>
         </div>
-        <div class="source-line"></div>
-      </section>
+        <p class="metric-summary"></p>
+        <details>
+          <summary>查看影响因素与建议</summary>
+          <div class="metric-details">
+            <span>可能影响因素</span>
+            <p class="metric-factors"></p>
+            <span>建议</span>
+            <p class="metric-followup"></p>
+            <small class="metric-source"></small>
+          </div>
+        </details>
+      </article>
     </template>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
