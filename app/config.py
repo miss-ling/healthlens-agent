@@ -45,11 +45,13 @@ def env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "HealthLens Agent"
-    app_version: str = "1.1.0"
+    app_version: str = "1.2.0"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     max_upload_bytes: int = 15 * 1024 * 1024
-    api_access_token: str = ""
+    patient_identity_secret: str = "healthlens-local-dev-secret"
+    session_ttl_hours: int = 12
+    session_cookie_secure: bool = False
     reviewer_token: str = ""
     tool_timeout_seconds: float = 5.0
     use_real_llm: bool = False
@@ -78,7 +80,12 @@ def get_settings() -> Settings:
         app_host=os.getenv("APP_HOST", "127.0.0.1"),
         app_port=int(os.getenv("APP_PORT", "8000")),
         max_upload_bytes=env_int("MAX_UPLOAD_MB", 15) * 1024 * 1024,
-        api_access_token=os.getenv("API_ACCESS_TOKEN", ""),
+        patient_identity_secret=os.getenv(
+            "PATIENT_IDENTITY_SECRET",
+            "healthlens-local-dev-secret",
+        ),
+        session_ttl_hours=env_int("SESSION_TTL_HOURS", 12),
+        session_cookie_secure=env_bool("SESSION_COOKIE_SECURE"),
         reviewer_token=os.getenv("REVIEWER_TOKEN", ""),
         tool_timeout_seconds=float(os.getenv("TOOL_TIMEOUT_SECONDS", "5")),
         use_real_llm=env_bool("USE_REAL_LLM"),

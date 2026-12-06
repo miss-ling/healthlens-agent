@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 MetricStatus = Literal["low", "normal", "high", "unknown"]
@@ -18,6 +18,39 @@ class PatientInfo(BaseModel):
     sex: str = "未填写"
     age: int | None = None
     exam_date: str = ""
+
+
+class PatientLoginRequest(BaseModel):
+    phone: str = Field(pattern=r"^1[3-9]\d{9}$")
+    name: str = Field(min_length=2, max_length=50)
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def normalize_phone(cls, value):
+        return "".join(character for character in str(value) if character.isdigit())
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 2:
+            raise ValueError("姓名至少需要 2 个字符")
+        return normalized
+
+
+class PatientAccount(BaseModel):
+    patient_id: str
+    name: str
+    phone_masked: str
+    created_at: datetime
+    last_login_at: datetime
+
+
+class PatientLoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    patient: PatientAccount
 
 
 class MetricObservation(BaseModel):

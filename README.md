@@ -37,7 +37,7 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 所有 Agent 通过同一个 `PipelineState` 传递患者信息、指标、警告、Markdown 报告、安全提示和执行轨迹。知识查询与历史读取统一经过 `MedicalToolbox`，同时暴露为 LangChain `StructuredTool` 和 MCP 工具。
 
 每次分析会创建独立 `workflow_id`，LangGraph 节点状态写入 SQLite Checkpointer，
-用于运行轨迹和恢复；报告、工作流状态和人工复核记录按 `owner_id` 隔离。
+用于运行轨迹和恢复；报告、工作流状态和人工复核记录按患者标识隔离。
 
 ### Agent 职责
 
@@ -58,7 +58,9 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - 自动识别异常指标、重点提醒和历史趋势。
 - 提供面向普通用户的报告上传、易懂健康摘要、指标解读、最近记录和 Markdown 下载页面。
 - 返回完整的 Agent 执行轨迹、工具调用次数和处理耗时。
-- 报告、趋势和最近记录按照 `X-User-ID` 隔离，避免不同用户串用历史数据。
+- 患者使用手机号和姓名登录，报告、趋势和最近记录按 `patient_id` 隔离。
+- 手机号只保存带服务端密钥的 HMAC 哈希和脱敏号码，不保存明文手机号。
+- 会话使用随机 Token，数据库只保存 Token 哈希；浏览器通过 HttpOnly Cookie 保持登录，并支持过期与退出失效。
 - 示例历史默认关闭，只有显式设置 `allow_demo_history=true` 时才用于演示趋势。
 - 重点指标自动进入人工复核队列，并记录审核人、结论、备注和审核时间。
 - 工具执行支持调用者范围限制、超时和结构化异常记录。
@@ -117,6 +119,9 @@ CSV 至少应包含 `name`、`value`、`unit`、`reference_range` 列。支持�
 
 - `GET /api/health`：服务、编排引擎和工具状态
 - `GET /api/sample`：示例体检报告
+- `POST /api/auth/login`：手机号和姓名登录
+- `GET /api/auth/me`：获取当前登录患者
+- `POST /api/auth/logout`：退出并注销当前会话
 - `GET /api/metrics/catalog`：支持的指标目录
 - `POST /api/analyze/text`：分析文本
 - `POST /api/analyze/upload`：上传并分析文件
@@ -129,9 +134,9 @@ CSV 至少应包含 `name`、`value`、`unit`、`reference_range` 列。支持�
 - `POST /api/reviews/{report_id}`：提交人工复核结论
 - `GET /api/reviews/{report_id}/audit`：查看复核审计记录
 
-普通请求通过 `X-User-ID` 标识当前用户。生产环境可以设置 `API_ACCESS_TOKEN`，
-要求请求同时携带 `Authorization: Bearer <token>`。人工复核接口要求
-`X-Reviewer-ID`，并可通过 `REVIEWER_TOKEN` 启用审核令牌校验。
+报告和工作流接口要求 `Authorization: Bearer <患者会话 Token>`。
+人工复核接口要求 `X-Reviewer-ID`，并可通过 `REVIEWER_TOKEN`
+启用审核令牌校验。
 
 ## MCP Server
 
@@ -172,7 +177,7 @@ python scripts/verify_runs.py --runs 100
 - 6 项异常指标
 - 1 项重点提醒
 - 100 次连续执行成功率 100%
-- 17 项自动化测试
+- 20 项自动化测试
 
 ## 可选配置
 
@@ -180,7 +185,9 @@ python scripts/verify_runs.py --runs 100
 
 ```bash
 MAX_UPLOAD_MB=15
-API_ACCESS_TOKEN=
+PATIENT_IDENTITY_SECRET=change-me-in-production
+SESSION_TTL_HOURS=12
+SESSION_COOKIE_SECURE=false
 REVIEWER_TOKEN=
 TOOL_TIMEOUT_SECONDS=5
 USE_REAL_LLM=true
@@ -194,10 +201,12 @@ USE_PADDLE_OCR=true
 说明：
 
 - `USE_REAL_LLM=true` 且提供 API Key 后，图片上传会优先调用多模态模型。
-- `API_ACCESS_TOKEN` 为空时允许本地访问；生产环境应配置访问令牌或接入统一登录网关。
+- `PATIENT_IDENTITY_SECRET` 用于手机号 HMAC，生产环境必须设置为高强度随机值。
+- `SESSION_TTL_HOURS` 控制患者会话有效时间，默认 12 小时。
+- HTTPS 生产环境应设置 `SESSION_COOKIE_SECURE=true`。
 - `REVIEWER_TOKEN` 用于限制人工复核接口，审核人身份通过 `X-Reviewer-ID` 传入。
 - `TOOL_TIMEOUT_SECONDS` 控制单次工具调用的最长执行时间。
-- 前端本地模式会生成匿名 `X-User-ID`；企业部署应由登录网关或反向代理注入可信身份和访问令牌。
+- 手机号和姓名登录用于患者档案区分，不构成高强度实名认证；企业部署应接入统一登录、短信验证或医疗身份系统。
 - PaddleOCR、Milvus、Redis、PostgreSQL 以及 MCP 依赖位于 `requirements-optional.txt`。
 - 未配置外部模型时，文本、JSON、CSV 和带文本层的 PDF 仍可完整分析。
 

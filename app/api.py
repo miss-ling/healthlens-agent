@@ -6,14 +6,28 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi import (
+    Cookie,
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import AuthenticationError, PatientAuthService
 from app.config import SUPPORTED_REPORT_EXTENSIONS, get_settings
 from app.models import (
     AnalysisResult,
     AnalyzeTextRequest,
+    PatientAccount,
+    PatientLoginRequest,
+    PatientLoginResponse,
     ReviewDecisionRequest,
     StoredReportSummary,
     WorkflowRunInfo,
@@ -22,6 +36,11 @@ from app.pipeline import pipeline
 
 
 settings = get_settings()
+auth_service = PatientAuthService(
+    repository=pipeline.repository,
+    identity_secret=settings.patient_identity_secret,
+    session_ttl_hours=settings.session_ttl_hours,
+)
 app = FastAPI(
     title=settings.app_name,
     description="Multimodal medical checkup report analysis agent",
@@ -45,25 +64,34 @@ async def add_security_headers(request, call_next):
     return response
 
 
-def request_identity(
+def extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    return token.strip()
+
+
+def request_patient(
     authorization: Annotated[str | None, Header()] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-ID")] = None,
-) -> str:
-    if settings.api_access_token:
-        expected = f"Bearer {settings.api_access_token}"
-        if not authorization or not hmac.compare_digest(authorization, expected):
-            raise HTTPException(
-                status_code=401,
-                detail="缺少有效的 API 访问令牌",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-    user_id = (x_user_id or "local-user").strip()
-    if not USER_ID_PATTERN.fullmatch(user_id):
+    healthlens_session: Annotated[str | None, Cookie()] = None,
+) -> PatientAccount:
+    token = extract_bearer_token(authorization) or (healthlens_session or "")
+    try:
+        return auth_service.authenticate(token)
+    except AuthenticationError as exc:
         raise HTTPException(
-            status_code=400,
-            detail="X-User-ID 只能包含字母、数字、点、下划线或短横线，最长 64 位",
-        )
-    return user_id
+            status_code=exc.status_code,
+            detail=exc.message,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def request_identity(
+    patient: Annotated[PatientAccount, Depends(request_patient)],
+) -> str:
+    return patient.patient_id
 
 
 def reviewer_identity(
@@ -97,7 +125,7 @@ def health():
         "milvus": settings.use_milvus,
         "orchestration": "langgraph" if pipeline.graph_enabled else "fallback",
         "workflow_checkpoints": pipeline.checkpointer is not None,
-        "api_token_required": bool(settings.api_access_token),
+        "patient_login_required": True,
         "reviewer_token_required": bool(settings.reviewer_token),
         "agents": [
             "ExtractionAgent",
@@ -114,6 +142,54 @@ def health():
 @app.get("/api/sample")
 def sample_report():
     return {"text": pipeline.parser.sample_report()}
+
+
+@app.post("/api/auth/login", response_model=PatientLoginResponse)
+def login(request: PatientLoginRequest, response: Response):
+    try:
+        result = auth_service.login(request.phone, request.name)
+        response.set_cookie(
+            key="healthlens_session",
+            value=result.access_token,
+            max_age=settings.session_ttl_hours * 3600,
+            httponly=True,
+            secure=settings.session_cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+        return result
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+@app.get("/api/auth/me", response_model=PatientAccount)
+def current_patient(
+    patient: Annotated[PatientAccount, Depends(request_patient)],
+):
+    return patient
+
+
+@app.post("/api/auth/logout")
+def logout(
+    response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+    healthlens_session: Annotated[str | None, Cookie()] = None,
+):
+    auth_service.logout(
+        extract_bearer_token(authorization) or (healthlens_session or "")
+    )
+    response.delete_cookie(
+        key="healthlens_session",
+        path="/",
+        httponly=True,
+        secure=settings.session_cookie_secure,
+        samesite="strict",
+    )
+    return {"status": "logged_out"}
 
 
 @app.post("/api/analyze/text", response_model=AnalysisResult)

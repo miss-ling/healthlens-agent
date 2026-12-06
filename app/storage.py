@@ -11,6 +11,7 @@ from typing import Literal
 from app.models import (
     AnalysisResult,
     MetricObservation,
+    PatientAccount,
     ReviewStatus,
     StoredReportSummary,
     WorkflowRunInfo,
@@ -122,6 +123,41 @@ class ReportRepository:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS patients (
+                    patient_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    phone_hash TEXT NOT NULL UNIQUE,
+                    phone_masked TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_login_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_patients_phone_hash
+                ON patients(phone_hash)
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS patient_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    patient_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    FOREIGN KEY(patient_id) REFERENCES patients(patient_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_patient_sessions_expiry
+                ON patient_sessions(expires_at)
+                """
+            )
 
     @staticmethod
     def _ensure_column(
@@ -144,6 +180,121 @@ class ReportRepository:
 
     def create_workflow_id(self) -> str:
         return f"wf_{uuid.uuid4().hex[:16]}"
+
+    def create_patient_id(self) -> str:
+        return f"pat_{uuid.uuid4().hex[:16]}"
+
+    def get_patient_by_phone_hash(self, phone_hash: str) -> PatientAccount | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT patient_id, name, phone_masked, created_at, last_login_at
+                FROM patients
+                WHERE phone_hash = ?
+                """,
+                (phone_hash,),
+            ).fetchone()
+        return self._patient_from_row(row) if row else None
+
+    def get_patient(self, patient_id: str) -> PatientAccount | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT patient_id, name, phone_masked, created_at, last_login_at
+                FROM patients
+                WHERE patient_id = ?
+                """,
+                (patient_id,),
+            ).fetchone()
+        return self._patient_from_row(row) if row else None
+
+    def create_patient(
+        self,
+        name: str,
+        phone_hash: str,
+        phone_masked: str,
+    ) -> PatientAccount:
+        patient_id = self.create_patient_id()
+        now = datetime.now().isoformat()
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO patients (
+                    patient_id, name, phone_hash, phone_masked,
+                    created_at, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (patient_id, name, phone_hash, phone_masked, now, now),
+            )
+        return PatientAccount(
+            patient_id=patient_id,
+            name=name,
+            phone_masked=phone_masked,
+            created_at=datetime.fromisoformat(now),
+            last_login_at=datetime.fromisoformat(now),
+        )
+
+    def touch_patient_login(self, patient_id: str) -> PatientAccount | None:
+        now = datetime.now().isoformat()
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE patients SET last_login_at = ? WHERE patient_id = ?",
+                (now, patient_id),
+            )
+        return self.get_patient(patient_id)
+
+    def create_session(
+        self,
+        token_hash: str,
+        patient_id: str,
+        expires_at: datetime,
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO patient_sessions (
+                    token_hash, patient_id, created_at, expires_at
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (
+                    token_hash,
+                    patient_id,
+                    datetime.now().isoformat(),
+                    expires_at.isoformat(),
+                ),
+            )
+
+    def get_patient_by_session(
+        self,
+        token_hash: str,
+        now: datetime,
+    ) -> PatientAccount | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT p.patient_id, p.name, p.phone_masked,
+                       p.created_at, p.last_login_at
+                FROM patient_sessions s
+                JOIN patients p ON p.patient_id = s.patient_id
+                WHERE s.token_hash = ? AND s.expires_at > ?
+                """,
+                (token_hash, now.isoformat()),
+            ).fetchone()
+        return self._patient_from_row(row) if row else None
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM patient_sessions WHERE token_hash = ?",
+                (token_hash,),
+            )
+
+    def purge_expired_sessions(self, now: datetime) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM patient_sessions WHERE expires_at <= ?",
+                (now.isoformat(),),
+            )
 
     def save(self, result: AnalysisResult, filename: str) -> None:
         payload = result.model_dump_json()
@@ -435,4 +586,14 @@ class ReportRepository:
             ),
             report_id=row["report_id"],
             error=row["error"],
+        )
+
+    @staticmethod
+    def _patient_from_row(row: sqlite3.Row) -> PatientAccount:
+        return PatientAccount(
+            patient_id=row["patient_id"],
+            name=row["name"],
+            phone_masked=row["phone_masked"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            last_login_at=datetime.fromisoformat(row["last_login_at"]),
         )

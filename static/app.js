@@ -3,33 +3,94 @@ const state = {
   reports: [],
   loading: false,
   metricFilter: "all",
+  patient: null,
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const USER_STORAGE_KEY = "healthlens-user-id";
 
-function getUserId() {
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401 && !url.includes("/api/auth/login")) {
+    clearSession();
+    showLogin("登录状态已失效，请重新登录");
+  }
+  return response;
+}
+
+function clearSession() {
+  state.patient = null;
+  state.result = null;
+  state.reports = [];
+}
+
+function showLogin(message = "") {
+  $("#loginScreen").classList.remove("hidden");
+  $("#appContent").classList.add("hidden");
+  $("#loginError").textContent = message;
+  $("#loginButton").disabled = false;
+  $("#loginButton").textContent = "登录并查看我的报告";
+  window.setTimeout(() => $("#loginPhone").focus(), 80);
+}
+
+function showApp(patient) {
+  state.patient = patient;
+  $("#loginScreen").classList.add("hidden");
+  $("#appContent").classList.remove("hidden");
+  $("#patientBadge").textContent = `${patient.name} · ${patient.phone_masked}`;
+}
+
+async function restoreSession() {
+  const response = await apiFetch("/api/auth/me", { cache: "no-store" });
+  if (!response.ok) {
+    clearSession();
+    showLogin("请使用手机号和姓名登录");
+    return;
+  }
+  const patient = await response.json();
+  showApp(patient);
+  await loadReports();
+}
+
+async function submitLogin(event) {
+  event.preventDefault();
+  const phone = $("#loginPhone").value.trim();
+  const name = $("#loginName").value.trim();
+  if (!/^1[3-9]\d{9}$/.test(phone)) {
+    $("#loginError").textContent = "请输入有效的 11 位手机号";
+    return;
+  }
+  if (name.length < 2) {
+    $("#loginError").textContent = "请输入体检报告中的患者姓名";
+    return;
+  }
+  $("#loginError").textContent = "";
+  $("#loginButton").disabled = true;
+  $("#loginButton").textContent = "正在登录…";
   try {
-    const existing = localStorage.getItem(USER_STORAGE_KEY);
-    if (existing) return existing;
-    const generated =
-      typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `user-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    localStorage.setItem(USER_STORAGE_KEY, generated);
-    return generated;
-  } catch {
-    return "local-user";
+    const response = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone, name }),
+    });
+    if (!response.ok) {
+      throw new Error(await readError(response));
+    }
+    const payload = await response.json();
+    showApp(payload.patient);
+    await loadReports();
+  } catch (error) {
+    $("#loginError").textContent = error.message || "登录失败，请稍后再试";
+    $("#loginButton").disabled = false;
+    $("#loginButton").textContent = "登录并查看我的报告";
   }
 }
 
-const userId = getUserId();
-
-function apiFetch(url, options = {}) {
-  const headers = new Headers(options.headers || {});
-  headers.set("X-User-ID", userId);
-  return fetch(url, { ...options, headers });
+async function logout() {
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  clearSession();
+  showLogin();
 }
 
 const statusText = {
@@ -407,6 +468,15 @@ $("#analyzeButton").addEventListener("click", () => {
   runTask(() => analyzeText(text), "正在识别体检指标");
 });
 $("#downloadButton").addEventListener("click", downloadMarkdown);
+$("#loginForm").addEventListener("submit", submitLogin);
+$("#logoutButton").addEventListener("click", logout);
+$("#loginPhone").addEventListener("input", (event) => {
+  event.target.value = event.target.value.replace(/\D/g, "").slice(0, 11);
+  $("#loginError").textContent = "";
+});
+$("#loginName").addEventListener("input", () => {
+  $("#loginError").textContent = "";
+});
 $("#reportText").addEventListener("input", () => {
   $("#inputSource").textContent = "手动输入";
   updateTextStats();
@@ -438,5 +508,5 @@ uploadZone.addEventListener("drop", (event) => {
 });
 
 checkHealth();
-loadReports();
 updateTextStats();
+restoreSession();
