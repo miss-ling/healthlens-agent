@@ -130,6 +130,25 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(bob_reports), 1)
         self.assertEqual(cross_access.status_code, 404)
 
+    def test_sensitive_report_fields_are_encrypted_at_rest(self):
+        token = self.login("13800138006", "周八").json()["access_token"]
+        result = self.analyze_for(token, "encrypted-report.txt").json()
+        with sqlite3.connect(self.settings.database_path) as connection:
+            row = connection.execute(
+                """
+                SELECT filename, review_reason, payload_json
+                FROM reports
+                WHERE report_id = ?
+                """,
+                (result["report_id"],),
+            ).fetchone()
+
+        self.assertTrue(row[0].startswith("enc:v1:"))
+        self.assertTrue(row[1].startswith("enc:v1:"))
+        self.assertTrue(row[2].startswith("enc:v1:"))
+        self.assertNotIn("周八", row[2])
+        self.assertNotIn("空腹血糖", row[2])
+
     def test_logout_invalidates_session(self):
         token = self.login("13800138003", "王五").json()["access_token"]
         authorization = {"Authorization": f"Bearer {token}"}

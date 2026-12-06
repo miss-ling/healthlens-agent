@@ -61,6 +61,7 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - 患者使用手机号和姓名登录，报告、趋势和最近记录按 `patient_id` 隔离。
 - 手机号只保存带服务端密钥的 HMAC 哈希和脱敏号码，不保存明文手机号。
 - 会话使用随机 Token，数据库只保存 Token 哈希；浏览器通过 HttpOnly Cookie 保持登录，并支持过期与退出失效。
+- 报告正文、文件名和复核原因在写入 SQLite 前使用 Fernet 对称加密。
 - 示例历史默认关闭，只有显式设置 `allow_demo_history=true` 时才用于演示趋势。
 - 重点指标自动进入人工复核队列，并记录审核人、结论、备注和审核时间。
 - 工具执行支持调用者范围限制、超时和结构化异常记录。
@@ -177,7 +178,7 @@ python scripts/verify_runs.py --runs 100
 - 6 项异常指标
 - 1 项重点提醒
 - 100 次连续执行成功率 100%
-- 20 项自动化测试
+- 22 项自动化测试
 
 ## 可选配置
 
@@ -186,6 +187,7 @@ python scripts/verify_runs.py --runs 100
 ```bash
 MAX_UPLOAD_MB=15
 PATIENT_IDENTITY_SECRET=change-me-in-production
+DATA_ENCRYPTION_KEY=change-me-to-a-separate-secret
 SESSION_TTL_HOURS=12
 SESSION_COOKIE_SECURE=false
 REVIEWER_TOKEN=
@@ -202,6 +204,7 @@ USE_PADDLE_OCR=true
 
 - `USE_REAL_LLM=true` 且提供 API Key 后，图片上传会优先调用多模态模型。
 - `PATIENT_IDENTITY_SECRET` 用于手机号 HMAC，生产环境必须设置为高强度随机值。
+- `DATA_ENCRYPTION_KEY` 用于报告敏感字段加密，必须与身份密钥分开并安全保管。
 - `SESSION_TTL_HOURS` 控制患者会话有效时间，默认 12 小时。
 - HTTPS 生产环境应设置 `SESSION_COOKIE_SECURE=true`。
 - `REVIEWER_TOKEN` 用于限制人工复核接口，审核人身份通过 `X-Reviewer-ID` 传入。
@@ -224,6 +227,20 @@ docker compose up --build app
 docker compose --profile infra --profile milvus up --build
 ```
 
+## PostgreSQL 迁移
+
+当前默认使用 SQLite 方便本地运行。安装可选依赖后，可将患者、会话、
+报告、工作流和审计记录迁移到 PostgreSQL：
+
+```bash
+pip install -r requirements-optional.txt
+DATABASE_URL=postgresql://healthlens:healthlens@127.0.0.1:5432/healthlens \
+python scripts/migrate_sqlite_to_postgres.py
+```
+
+迁移脚本会保留已经加密的报告字段。生产环境还需要将 Repository 和
+LangGraph Checkpointer 切换到 PostgreSQL 实现。
+
 ## 项目结构
 
 ```text
@@ -240,7 +257,8 @@ healthlens-agent/
 │   └── tools.py         # LangChain Tool 与共享工具注册
 ├── data/
 ├── scripts/
-│   └── verify_runs.py   # 100 次连续运行验证
+│   ├── verify_runs.py   # 100 次连续运行验证
+│   └── migrate_sqlite_to_postgres.py # SQLite 数据迁移
 ├── static/              # Web 前端
 ├── tests/
 ├── main.py

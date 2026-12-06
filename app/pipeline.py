@@ -64,7 +64,13 @@ class HealthLensPipeline:
         self.knowledge = MedicalKnowledgeBase(
             self.settings.data_dir / "medical_knowledge.json"
         )
-        self.repository = repository or ReportRepository(self.settings.database_path)
+        self.repository = repository or ReportRepository(
+            self.settings.database_path,
+            encryption_secret=(
+                self.settings.data_encryption_key
+                or self.settings.patient_identity_secret
+            ),
+        )
         self._checkpoint_connection: sqlite3.Connection | None = None
         self.checkpointer = self._build_checkpointer()
         self.toolbox = MedicalToolbox(

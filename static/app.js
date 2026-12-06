@@ -278,7 +278,9 @@ function createMetricCard(metric, compact) {
   $(".metric-value", card).textContent =
     `${metric.raw_value}${metric.unit ? ` ${metric.unit}` : ""}`;
   $(".metric-reference", card).textContent =
-    `参考范围：${metric.reference_text || "请以原报告为准"}`;
+    `参考范围：${metric.reference_text || "请以原报告为准"}${
+      metric.reference_source === "report" ? " · 报告自带" : " · 知识库默认"
+    }`;
   $(".metric-trend", card).textContent =
     trendText[metric.trend] || "暂无历史";
   $(".metric-summary", card).textContent =

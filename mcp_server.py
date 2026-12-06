@@ -18,7 +18,10 @@ from app.storage import ReportRepository
 
 settings = get_settings()
 knowledge = MedicalKnowledgeBase(settings.data_dir / "medical_knowledge.json")
-repository = ReportRepository(settings.database_path)
+repository = ReportRepository(
+    settings.database_path,
+    encryption_secret=settings.data_encryption_key or settings.patient_identity_secret,
+)
 mcp = FastMCP("HealthLens Medical Tools")
 
 

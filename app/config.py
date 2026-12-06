@@ -50,6 +50,7 @@ class Settings:
     app_port: int = 8000
     max_upload_bytes: int = 15 * 1024 * 1024
     patient_identity_secret: str = "healthlens-local-dev-secret"
+    data_encryption_key: str = ""
     session_ttl_hours: int = 12
     session_cookie_secure: bool = False
     reviewer_token: str = ""
@@ -84,6 +85,7 @@ def get_settings() -> Settings:
             "PATIENT_IDENTITY_SECRET",
             "healthlens-local-dev-secret",
         ),
+        data_encryption_key=os.getenv("DATA_ENCRYPTION_KEY", ""),
         session_ttl_hours=env_int("SESSION_TTL_HOURS", 12),
         session_cookie_secure=env_bool("SESSION_COOKIE_SECURE"),
         reviewer_token=os.getenv("REVIEWER_TOKEN", ""),

@@ -11,6 +11,7 @@ TrendDirection = Literal["up", "down", "stable", "new", "unavailable"]
 TraceStatus = Literal["completed", "warning", "fallback"]
 ReviewStatus = Literal["not_required", "pending", "approved", "rejected"]
 WorkflowStatus = Literal["running", "completed", "failed"]
+ReferenceSource = Literal["report", "knowledge_base", "unknown"]
 
 
 class PatientInfo(BaseModel):
@@ -61,6 +62,10 @@ class MetricObservation(BaseModel):
     secondary_value: float | None = None
     unit: str = ""
     reference_text: str = ""
+    reference_low: float | None = None
+    reference_high: float | None = None
+    secondary_reference_high: float | None = None
+    reference_source: ReferenceSource = "unknown"
     status: MetricStatus = "unknown"
     severity: Literal["attention", "watch", "normal", "unknown"] = "unknown"
     trend: TrendDirection = "unavailable"

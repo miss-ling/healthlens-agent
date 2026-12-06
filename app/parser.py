@@ -208,12 +208,14 @@ def _parse_colon_line(
     if not value_match:
         return None
     raw_value = value_match.group(1)
+    reported_reference = _extract_reported_reference_text(remainder)
     return _build_metric(
         item=item,
         name=name,
         raw_value=raw_value,
         remainder=remainder,
-        reference_text=_extract_reference_text(remainder, item),
+        reference_text=reported_reference or item.get("reference_text", ""),
+        reference_from_report=reported_reference is not None,
         unit=_extract_unit(remainder, item),
     )
 
@@ -236,10 +238,11 @@ def _parse_table_line(
     value_match = re.search(r"(\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?)", value_cell)
     if not value_match:
         return None
-    reference_text = next(
+    reported_reference = next(
         (cell for cell in cells[1:] if re.search(r"\d\s*[-~至]\s*\d", cell)),
-        item.get("reference_text", ""),
+        None,
     )
+    reference_text = reported_reference or item.get("reference_text", "")
     remainder = " ".join(cells[1:])
     return _build_metric(
         item=item,
@@ -247,6 +250,7 @@ def _parse_table_line(
         raw_value=value_match.group(1),
         remainder=remainder,
         reference_text=reference_text,
+        reference_from_report=reported_reference is not None,
         unit=_extract_unit(value_cell, item),
     )
 
@@ -257,14 +261,31 @@ def _build_metric(
     raw_value: str,
     remainder: str,
     reference_text: str,
+    reference_from_report: bool,
     unit: str,
 ) -> MetricObservation:
     numeric_value = _primary_number(raw_value)
     secondary_value = _secondary_number(raw_value)
+    reference_low = item.get("normal_low")
+    reference_high = item.get("normal_high")
+    secondary_reference_high = item.get("secondary_normal_high")
+    reference_source = "knowledge_base"
+    if reference_from_report:
+        reported_bounds = _parse_reference_bounds(reference_text)
+        if reported_bounds[0] is not None or reported_bounds[1] is not None:
+            (
+                reference_low,
+                reference_high,
+                secondary_reference_high,
+            ) = reported_bounds
+            reference_source = "report"
     status, severity = classify_metric(
         numeric_value,
         item,
         secondary_value=secondary_value,
+        reference_low=reference_low,
+        reference_high=reference_high,
+        secondary_reference_high=secondary_reference_high,
     )
     return MetricObservation(
         metric_id=item["id"],
@@ -274,6 +295,18 @@ def _build_metric(
         secondary_value=secondary_value,
         unit=unit,
         reference_text=reference_text,
+        reference_low=(
+            float(reference_low) if reference_low is not None else None
+        ),
+        reference_high=(
+            float(reference_high) if reference_high is not None else None
+        ),
+        secondary_reference_high=(
+            float(secondary_reference_high)
+            if secondary_reference_high is not None
+            else None
+        ),
+        reference_source=reference_source,
         status=status,
         severity=severity,
     )
@@ -359,12 +392,19 @@ def classify_metric(
     value: float | None,
     item: dict[str, Any],
     secondary_value: float | None = None,
+    reference_low: float | None = None,
+    reference_high: float | None = None,
+    secondary_reference_high: float | None = None,
 ) -> tuple[str, str]:
     if value is None:
         return "unknown", "unknown"
-    low = item.get("normal_low")
-    high = item.get("normal_high")
-    secondary_high = item.get("secondary_normal_high")
+    low = reference_low if reference_low is not None else item.get("normal_low")
+    high = reference_high if reference_high is not None else item.get("normal_high")
+    secondary_high = (
+        secondary_reference_high
+        if secondary_reference_high is not None
+        else item.get("secondary_normal_high")
+    )
     if low is not None and value < float(low):
         distance = (float(low) - value) / max(float(low), 0.1)
         return "low", "attention" if distance >= 0.15 else "watch"
@@ -391,9 +431,40 @@ def _secondary_number(raw_value: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def _extract_reference_text(remainder: str, item: dict[str, Any]) -> str:
+def _extract_reported_reference_text(remainder: str) -> str | None:
     match = re.search(r"(?:参考范围|参考区间|参考值)\s*[:：]?\s*([^\n]+)", remainder)
-    return match.group(1).strip() if match else item.get("reference_text", "")
+    return match.group(1).strip() if match else None
+
+
+def _parse_reference_bounds(
+    reference_text: str,
+) -> tuple[float | None, float | None, float | None]:
+    normalized = reference_text.replace("–", "-").replace("—", "-")
+    range_match = re.search(
+        r"(\d+(?:\.\d+)?)\s*(?:-|~|至)\s*(\d+(?:\.\d+)?)"
+        r"(?:\s*/\s*(\d+(?:\.\d+)?))?",
+        normalized,
+    )
+    if range_match:
+        return (
+            float(range_match.group(1)),
+            float(range_match.group(2)),
+            float(range_match.group(3)) if range_match.group(3) else None,
+        )
+    upper_match = re.search(
+        r"(?:低于|不高于|小于|最高)\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+(?:\.\d+)?))?",
+        normalized,
+    )
+    if upper_match:
+        return (
+            None,
+            float(upper_match.group(1)),
+            float(upper_match.group(2)) if upper_match.group(2) else None,
+        )
+    lower_match = re.search(r"(?:高于|不低于|大于)\s*(\d+(?:\.\d+)?)", normalized)
+    if lower_match:
+        return float(lower_match.group(1)), None, None
+    return None, None, None
 
 
 def _extract_unit(remainder: str, item: dict[str, Any]) -> str:

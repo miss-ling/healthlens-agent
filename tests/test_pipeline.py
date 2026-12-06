@@ -72,6 +72,21 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(blood_pressure.secondary_value, 88)
         self.assertEqual(blood_pressure.status, "high")
 
+    def test_report_reference_range_overrides_knowledge_threshold(self):
+        text = self.sample_text.replace(
+            "空腹血糖: 6.4 mmol/L 参考范围 3.9-6.1",
+            "空腹血糖: 6.4 mmol/L 参考范围 3.9-6.5",
+        )
+        result = self.pipeline.analyze_text(text, use_history=False)
+        glucose = next(
+            metric for metric in result.metrics if metric.metric_id == "glucose"
+        )
+
+        self.assertEqual(glucose.reference_source, "report")
+        self.assertEqual(glucose.reference_low, 3.9)
+        self.assertEqual(glucose.reference_high, 6.5)
+        self.assertEqual(glucose.status, "normal")
+
     def test_structured_json_report_is_normalized(self):
         content = json.dumps(
             {

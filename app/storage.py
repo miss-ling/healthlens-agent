@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from app.crypto import PayloadCipher
 from app.models import (
     AnalysisResult,
     MetricObservation,
@@ -19,8 +20,13 @@ from app.models import (
 
 
 class ReportRepository:
-    def __init__(self, database_path: Path):
+    def __init__(
+        self,
+        database_path: Path,
+        encryption_secret: str = "healthlens-local-dev-secret",
+    ):
         self.database_path = database_path
+        self.cipher = PayloadCipher(encryption_secret)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
@@ -297,7 +303,9 @@ class ReportRepository:
             )
 
     def save(self, result: AnalysisResult, filename: str) -> None:
-        payload = result.model_dump_json()
+        payload = self.cipher.encrypt(result.model_dump_json())
+        encrypted_filename = self.cipher.encrypt(filename)
+        encrypted_review_reason = self.cipher.encrypt(result.review_reason)
         with self._connection() as connection:
             connection.execute(
                 """
@@ -312,11 +320,11 @@ class ReportRepository:
                     result.owner_id,
                     result.workflow_id,
                     result.created_at.isoformat(),
-                    filename,
+                    encrypted_filename,
                     result.abnormal_count,
                     result.attention_count,
                     result.review_status,
-                    result.review_reason,
+                    encrypted_review_reason,
                     payload,
                 ),
             )
@@ -354,7 +362,9 @@ class ReportRepository:
             row = connection.execute(query, parameters).fetchone()
         if row is None:
             return None
-        return AnalysisResult.model_validate_json(row["payload_json"])
+        return AnalysisResult.model_validate_json(
+            self.cipher.decrypt(row["payload_json"])
+        )
 
     def get_previous_metrics(
         self,
@@ -378,7 +388,9 @@ class ReportRepository:
         for row in rows:
             if row["report_id"] == exclude_report_id:
                 continue
-            result = AnalysisResult.model_validate_json(row["payload_json"])
+            result = AnalysisResult.model_validate_json(
+                self.cipher.decrypt(row["payload_json"])
+            )
             for metric in result.metrics:
                 previous.setdefault(metric.metric_id, metric)
                 previous.setdefault(metric.name, metric)
@@ -504,7 +516,9 @@ class ReportRepository:
             row = connection.execute(query, parameters).fetchone()
             if row is None:
                 return None
-            result = AnalysisResult.model_validate_json(row["payload_json"])
+            result = AnalysisResult.model_validate_json(
+                self.cipher.decrypt(row["payload_json"])
+            )
             result.review_status = decision
             connection.execute(
                 """
@@ -512,7 +526,7 @@ class ReportRepository:
                 SET review_status = ?, payload_json = ?
                 WHERE report_id = ?
                 """,
-                (decision, result.model_dump_json(), report_id),
+                (decision, self.cipher.encrypt(result.model_dump_json()), report_id),
             )
             connection.execute(
                 """
@@ -558,18 +572,17 @@ class ReportRepository:
             for row in rows
         ]
 
-    @staticmethod
-    def _summary_from_row(row: sqlite3.Row) -> StoredReportSummary:
+    def _summary_from_row(self, row: sqlite3.Row) -> StoredReportSummary:
         return StoredReportSummary(
             report_id=row["report_id"],
             owner_id=row["owner_id"],
             workflow_id=row["workflow_id"],
             created_at=datetime.fromisoformat(row["created_at"]),
-            filename=row["filename"],
+            filename=self.cipher.decrypt(row["filename"]),
             abnormal_count=row["abnormal_count"],
             attention_count=row["attention_count"],
             review_status=row["review_status"],
-            review_reason=row["review_reason"],
+            review_reason=self.cipher.decrypt(row["review_reason"]),
         )
 
     @staticmethod
