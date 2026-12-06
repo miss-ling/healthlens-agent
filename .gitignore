@@ -7,5 +7,7 @@ __pycache__/
 .DS_Store
 .env
 data/healthlens.db
+data/workflow_checkpoints.db
+data/workflow_checkpoints.db-*
 data/uploads/
 dist/

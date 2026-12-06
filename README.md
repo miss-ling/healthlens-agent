@@ -8,7 +8,7 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - LangGraph、LangChain Core Tool
 - OpenAI 兼容接口、PaddleOCR 可选接入
 - PyMuPDF、Pillow
-- SQLite、SQLAlchemy-free Repository 模式
+- SQLite、LangGraph SQLite Checkpointer、Repository 模式
 - MCP、Docker、Docker Compose
 - 原生 HTML/CSS/JavaScript 前端
 
@@ -36,6 +36,9 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 
 所有 Agent 通过同一个 `PipelineState` 传递患者信息、指标、警告、Markdown 报告、安全提示和执行轨迹。知识查询与历史读取统一经过 `MedicalToolbox`，同时暴露为 LangChain `StructuredTool` 和 MCP 工具。
 
+每次分析会创建独立 `workflow_id`，LangGraph 节点状态写入 SQLite Checkpointer，
+用于运行轨迹和恢复；报告、工作流状态和人工复核记录按 `owner_id` 隔离。
+
 ### Agent 职责
 
 - `ExtractionAgent`：解析患者信息、指标数值、单位、参考区间，并识别收缩压/舒张压等复合指标。
@@ -55,6 +58,10 @@ HealthLens Agent 是一个面向体检报告解读的多 Agent 协同平台。�
 - 自动识别异常指标、重点提醒和历史趋势。
 - 提供面向普通用户的报告上传、易懂健康摘要、指标解读、最近记录和 Markdown 下载页面。
 - 返回完整的 Agent 执行轨迹、工具调用次数和处理耗时。
+- 报告、趋势和最近记录按照 `X-User-ID` 隔离，避免不同用户串用历史数据。
+- 示例历史默认关闭，只有显式设置 `allow_demo_history=true` 时才用于演示趋势。
+- 重点指标自动进入人工复核队列，并记录审核人、结论、备注和审核时间。
+- 工具执行支持调用者范围限制、超时和结构化异常记录。
 - 默认限制上传文件为 15 MB，并仅接受受支持的文件类型。
 
 ## 在 PyCharm 中运行
@@ -116,6 +123,15 @@ CSV 至少应包含 `name`、`value`、`unit`、`reference_range` 列。支持�
 - `GET /api/reports`：最近报告
 - `GET /api/reports/{report_id}`：报告详情
 - `GET /api/reports/{report_id}/markdown`：下载 Markdown
+- `GET /api/workflows`：当前用户的最近工作流
+- `GET /api/workflows/{workflow_id}`：工作流状态和 Checkpoint 信息
+- `GET /api/reviews`：待人工复核报告
+- `POST /api/reviews/{report_id}`：提交人工复核结论
+- `GET /api/reviews/{report_id}/audit`：查看复核审计记录
+
+普通请求通过 `X-User-ID` 标识当前用户。生产环境可以设置 `API_ACCESS_TOKEN`，
+要求请求同时携带 `Authorization: Bearer <token>`。人工复核接口要求
+`X-Reviewer-ID`，并可通过 `REVIEWER_TOKEN` 启用审核令牌校验。
 
 ## MCP Server
 
@@ -156,6 +172,7 @@ python scripts/verify_runs.py --runs 100
 - 6 项异常指标
 - 1 项重点提醒
 - 100 次连续执行成功率 100%
+- 17 项自动化测试
 
 ## 可选配置
 
@@ -163,6 +180,9 @@ python scripts/verify_runs.py --runs 100
 
 ```bash
 MAX_UPLOAD_MB=15
+API_ACCESS_TOKEN=
+REVIEWER_TOKEN=
+TOOL_TIMEOUT_SECONDS=5
 USE_REAL_LLM=true
 OPENAI_API_KEY=your-api-key
 OPENAI_BASE_URL=https://api.openai.com/v1
@@ -174,6 +194,10 @@ USE_PADDLE_OCR=true
 说明：
 
 - `USE_REAL_LLM=true` 且提供 API Key 后，图片上传会优先调用多模态模型。
+- `API_ACCESS_TOKEN` 为空时允许本地访问；生产环境应配置访问令牌或接入统一登录网关。
+- `REVIEWER_TOKEN` 用于限制人工复核接口，审核人身份通过 `X-Reviewer-ID` 传入。
+- `TOOL_TIMEOUT_SECONDS` 控制单次工具调用的最长执行时间。
+- 前端本地模式会生成匿名 `X-User-ID`；企业部署应由登录网关或反向代理注入可信身份和访问令牌。
 - PaddleOCR、Milvus、Redis、PostgreSQL 以及 MCP 依赖位于 `requirements-optional.txt`。
 - 未配置外部模型时，文本、JSON、CSV 和带文本层的 PDF 仍可完整分析。
 
@@ -203,7 +227,7 @@ healthlens-agent/
 │   ├── models.py        # Pydantic 数据模型与 Agent 轨迹
 │   ├── parser.py        # 文本、JSON、CSV、PDF、OCR 解析
 │   ├── pipeline.py      # LangGraph 多 Agent 状态图
-│   ├── storage.py       # SQLite 持久化
+│   ├── storage.py       # 报告、工作流、复核与审计持久化
 │   └── tools.py         # LangChain Tool 与共享工具注册
 ├── data/
 ├── scripts/

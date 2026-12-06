@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -15,6 +16,13 @@ from app.storage import ReportRepository
 class ToolResponse:
     record: ToolCallRecord
     data: Any = None
+
+
+@dataclass(frozen=True)
+class ToolExecutionPolicy:
+    actor_id: str = "system"
+    allowed_tools: frozenset[str] | None = None
+    timeout_seconds: float = 5.0
 
 
 class MedicalToolbox:
@@ -77,11 +85,23 @@ class MedicalToolbox:
             items,
         )
 
-    def get_previous_metrics(self) -> ToolResponse:
-        metrics = self.repository.get_previous_metrics(self.history_file)
+    def get_previous_metrics(
+        self,
+        owner_id: str = "local-user",
+        include_demo_history: bool = False,
+    ) -> ToolResponse:
+        metrics = self.repository.get_previous_metrics(
+            self.history_file,
+            owner_id=owner_id,
+            include_demo_history=include_demo_history,
+        )
         return ToolResponse(
             ToolCallRecord(
                 tool_name="get_previous_metrics",
+                arguments={
+                    "owner_id": owner_id,
+                    "include_demo_history": include_demo_history,
+                },
                 status="success" if metrics else "skipped",
                 observation=(
                     f"找到 {len(metrics)} 项可用于趋势对比的历史指标"
@@ -92,23 +112,63 @@ class MedicalToolbox:
             metrics,
         )
 
-    def call(self, name: str, **arguments: Any) -> ToolResponse:
+    def call(
+        self,
+        name: str,
+        *,
+        policy: ToolExecutionPolicy | None = None,
+        **arguments: Any,
+    ) -> ToolResponse:
+        policy = policy or ToolExecutionPolicy()
+        if policy.allowed_tools is not None and name not in policy.allowed_tools:
+            return ToolResponse(
+                ToolCallRecord(
+                    tool_name=name,
+                    actor_id=policy.actor_id,
+                    status="error",
+                    arguments=arguments,
+                    observation="当前调用者没有执行该工具的权限",
+                )
+            )
         tool = self._tools.get(name)
         if tool is None:
             return ToolResponse(
                 ToolCallRecord(
                     tool_name=name,
+                    actor_id=policy.actor_id,
                     status="error",
                     arguments=arguments,
                     observation="工具未注册",
                 )
             )
         try:
-            return tool(**arguments)
+            if name == "get_previous_metrics":
+                arguments.setdefault("owner_id", policy.actor_id)
+            executor = ThreadPoolExecutor(max_workers=1)
+            future = executor.submit(tool, **arguments)
+            try:
+                response = future.result(timeout=max(0.1, policy.timeout_seconds))
+            except FutureTimeoutError:
+                executor.shutdown(wait=False, cancel_futures=True)
+                return ToolResponse(
+                    ToolCallRecord(
+                        tool_name=name,
+                        actor_id=policy.actor_id,
+                        status="error",
+                        arguments=arguments,
+                        observation=(
+                            f"工具调用超过 {policy.timeout_seconds:g} 秒未完成"
+                        ),
+                    )
+                )
+            executor.shutdown(wait=True)
+            response.record.actor_id = policy.actor_id
+            return response
         except Exception as exc:
             return ToolResponse(
                 ToolCallRecord(
                     tool_name=name,
+                    actor_id=policy.actor_id,
                     status="error",
                     arguments=arguments,
                     observation=f"工具调用失败：{exc}",
@@ -166,8 +226,15 @@ class MedicalToolbox:
             for item in (response.data or [])
         ]
 
-    def _public_previous_metrics(self) -> dict[str, Any]:
-        response = self.get_previous_metrics()
+    def _public_previous_metrics(
+        self,
+        owner_id: str = "local-user",
+        include_demo_history: bool = False,
+    ) -> dict[str, Any]:
+        response = self.get_previous_metrics(
+            owner_id=owner_id,
+            include_demo_history=include_demo_history,
+        )
         return {
             "observation": response.record.observation,
             "metrics": {

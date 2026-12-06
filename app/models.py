@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 MetricStatus = Literal["low", "normal", "high", "unknown"]
 TrendDirection = Literal["up", "down", "stable", "new", "unavailable"]
 TraceStatus = Literal["completed", "warning", "fallback"]
+ReviewStatus = Literal["not_required", "pending", "approved", "rejected"]
+WorkflowStatus = Literal["running", "completed", "failed"]
 
 
 class PatientInfo(BaseModel):
@@ -42,6 +44,7 @@ class MetricObservation(BaseModel):
 class ToolCallRecord(BaseModel):
     tool_name: str
     status: Literal["success", "error", "skipped"] = "success"
+    actor_id: str = "system"
     arguments: dict[str, Any] = Field(default_factory=dict)
     observation: str = ""
 
@@ -59,10 +62,13 @@ class AnalyzeTextRequest(BaseModel):
     text: str = Field(min_length=1, max_length=500_000)
     filename: str = Field(default="manual-report.txt", max_length=255)
     use_history: bool = True
+    allow_demo_history: bool = False
 
 
 class AnalysisResult(BaseModel):
     report_id: str
+    owner_id: str = "local-user"
+    workflow_id: str = ""
     created_at: datetime = Field(default_factory=datetime.now)
     patient: PatientInfo
     metrics: list[MetricObservation]
@@ -75,11 +81,32 @@ class AnalysisResult(BaseModel):
     disclaimer: str
     engine: Literal["langgraph", "fallback"] = "langgraph"
     agent_trace: list[AgentTraceStep] = Field(default_factory=list)
+    review_status: ReviewStatus = "not_required"
+    review_reason: str = ""
 
 
 class StoredReportSummary(BaseModel):
     report_id: str
+    owner_id: str = "local-user"
+    workflow_id: str = ""
     created_at: datetime
     filename: str
     abnormal_count: int
     attention_count: int
+    review_status: ReviewStatus = "not_required"
+    review_reason: str = ""
+
+
+class ReviewDecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=1000)
+
+
+class WorkflowRunInfo(BaseModel):
+    workflow_id: str
+    owner_id: str
+    status: WorkflowStatus
+    started_at: datetime
+    completed_at: datetime | None = None
+    report_id: str = ""
+    error: str = ""

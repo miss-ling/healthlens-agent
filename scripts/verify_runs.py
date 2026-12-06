@@ -26,7 +26,10 @@ def main() -> int:
     durations: list[float] = []
     first_result = None
     with TemporaryDirectory() as directory:
-        settings = Settings(database_path=Path(directory) / "verification.db")
+        settings = Settings(
+            database_path=Path(directory) / "verification.db",
+            checkpoint_path=Path(directory) / "checkpoints.db",
+        )
         pipeline = HealthLensPipeline(
             settings=settings,
             repository=ReportRepository(settings.database_path),
@@ -38,6 +41,7 @@ def main() -> int:
                 result = pipeline.analyze_text(
                     report_text,
                     filename=f"verification-{index + 1}.txt",
+                    owner_id="verification-user",
                 )
                 success = (
                     result.engine == "langgraph"
@@ -52,6 +56,7 @@ def main() -> int:
             except Exception:
                 success = False
             durations.append((time.perf_counter() - started) * 1000)
+        pipeline.close()
 
     summary = {
         "runs": max(1, args.runs),

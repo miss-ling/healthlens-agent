@@ -283,12 +283,23 @@ class PersistenceAgent:
         warnings: list[str],
         filename: str,
         engine: str,
+        owner_id: str,
+        workflow_id: str,
         prior_trace: list[AgentTraceStep],
     ) -> tuple[AnalysisResult, AgentTraceStep]:
         started = perf_counter()
         result_id = self.repository.create_report_id()
         abnormal_count = sum(metric.status != "normal" for metric in metrics)
         attention_count = sum(metric.severity == "attention" for metric in metrics)
+        review_metrics = [
+            metric.name for metric in metrics if metric.severity == "attention"
+        ]
+        review_status = "pending" if review_metrics else "not_required"
+        review_reason = (
+            f"重点指标需要人工复核：{'、'.join(review_metrics)}"
+            if review_metrics
+            else ""
+        )
         trace = AgentTraceStep(
             agent="PersistenceAgent",
             action="组装最终结果并保存报告",
@@ -298,6 +309,8 @@ class PersistenceAgent:
         )
         result = AnalysisResult(
             report_id=result_id,
+            owner_id=owner_id,
+            workflow_id=workflow_id,
             patient=patient,
             metrics=metrics,
             abnormal_count=abnormal_count,
@@ -313,6 +326,8 @@ class PersistenceAgent:
             ),
             engine="langgraph" if engine == "langgraph" else "fallback",
             agent_trace=[*prior_trace, trace],
+            review_status=review_status,
+            review_reason=review_reason,
         )
         self.repository.save(result, filename)
         return result, trace

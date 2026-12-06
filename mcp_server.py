@@ -53,18 +53,18 @@ def search_medical_knowledge(query: str, limit: int = 3) -> list[dict]:
 
 
 @mcp.tool()
-def list_saved_reports(limit: int = 20) -> list[dict]:
+def list_saved_reports(owner_id: str = "local-user", limit: int = 20) -> list[dict]:
     """List recent HealthLens reports saved in the local SQLite database."""
     return [
         item.model_dump(mode="json")
-        for item in repository.list_reports()[: max(1, min(limit, 50))]
+        for item in repository.list_reports(owner_id)[: max(1, min(limit, 50))]
     ]
 
 
 @mcp.tool()
-def get_saved_report(report_id: str) -> dict:
+def get_saved_report(report_id: str, owner_id: str = "local-user") -> dict:
     """Return a saved report by its report ID."""
-    result = repository.get(report_id)
+    result = repository.get(report_id, owner_id=owner_id)
     if result is None:
         return {"found": False, "message": "报告不存在"}
     return {"found": True, "report": result.model_dump(mode="json")}
@@ -77,16 +77,27 @@ def get_metric_catalog() -> list[dict]:
 
 
 @mcp.tool()
-def analyze_checkup_report(text: str, filename: str = "mcp-report.txt") -> dict:
+def analyze_checkup_report(
+    text: str,
+    owner_id: str = "local-user",
+    filename: str = "mcp-report.txt",
+    allow_demo_history: bool = False,
+) -> dict:
     """Run the multi-agent pipeline and persist a structured analysis."""
-    result = pipeline.analyze_text(text=text, filename=filename, use_history=True)
+    result = pipeline.analyze_text(
+        text=text,
+        filename=filename,
+        use_history=True,
+        allow_demo_history=allow_demo_history,
+        owner_id=owner_id,
+    )
     return result.model_dump(mode="json")
 
 
 @mcp.tool()
-def export_report_markdown(report_id: str) -> dict:
+def export_report_markdown(report_id: str, owner_id: str = "local-user") -> dict:
     """Return a saved report as Markdown for downstream export."""
-    result = repository.get(report_id)
+    result = repository.get(report_id, owner_id=owner_id)
     if result is None:
         return {"found": False, "message": "报告不存在"}
     return {

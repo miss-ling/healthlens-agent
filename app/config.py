@@ -10,6 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 STATIC_DIR = BASE_DIR / "static"
 DATABASE_PATH = DATA_DIR / "healthlens.db"
+CHECKPOINT_PATH = DATA_DIR / "workflow_checkpoints.db"
 SUPPORTED_REPORT_EXTENSIONS = {
     ".txt",
     ".md",
@@ -44,10 +45,13 @@ def env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "HealthLens Agent"
-    app_version: str = "1.0.0"
+    app_version: str = "1.1.0"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     max_upload_bytes: int = 15 * 1024 * 1024
+    api_access_token: str = ""
+    reviewer_token: str = ""
+    tool_timeout_seconds: float = 5.0
     use_real_llm: bool = False
     use_paddle_ocr: bool = False
     use_milvus: bool = False
@@ -59,6 +63,7 @@ class Settings:
     milvus_token: str = ""
     milvus_collection: str = "medical_knowledge"
     database_path: Path = DATABASE_PATH
+    checkpoint_path: Path = CHECKPOINT_PATH
     data_dir: Path = DATA_DIR
     static_dir: Path = STATIC_DIR
 
@@ -73,6 +78,9 @@ def get_settings() -> Settings:
         app_host=os.getenv("APP_HOST", "127.0.0.1"),
         app_port=int(os.getenv("APP_PORT", "8000")),
         max_upload_bytes=env_int("MAX_UPLOAD_MB", 15) * 1024 * 1024,
+        api_access_token=os.getenv("API_ACCESS_TOKEN", ""),
+        reviewer_token=os.getenv("REVIEWER_TOKEN", ""),
+        tool_timeout_seconds=float(os.getenv("TOOL_TIMEOUT_SECONDS", "5")),
         use_real_llm=env_bool("USE_REAL_LLM"),
         use_paddle_ocr=env_bool("USE_PADDLE_OCR"),
         use_milvus=env_bool("USE_MILVUS"),

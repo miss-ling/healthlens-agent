@@ -7,6 +7,30 @@ const state = {
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const USER_STORAGE_KEY = "healthlens-user-id";
+
+function getUserId() {
+  try {
+    const existing = localStorage.getItem(USER_STORAGE_KEY);
+    if (existing) return existing;
+    const generated =
+      typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `user-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    localStorage.setItem(USER_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return "local-user";
+  }
+}
+
+const userId = getUserId();
+
+function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("X-User-ID", userId);
+  return fetch(url, { ...options, headers });
+}
 
 const statusText = {
   low: "偏低",
@@ -25,7 +49,7 @@ const trendText = {
 
 async function checkHealth() {
   try {
-    const response = await fetch("/api/health", { cache: "no-store" });
+    const response = await apiFetch("/api/health", { cache: "no-store" });
     if (!response.ok) throw new Error("health check failed");
     const data = await response.json();
     $("#serviceState").classList.add("online");
@@ -37,20 +61,29 @@ async function checkHealth() {
 }
 
 async function useSample() {
-  const response = await fetch("/api/sample", { cache: "no-store" });
+  const response = await apiFetch("/api/sample", { cache: "no-store" });
   if (!response.ok) throw new Error("示例报告加载失败");
   const data = await response.json();
   $("#reportText").value = data.text;
   $("#inputSource").textContent = "示例报告";
   updateTextStats();
-  await analyzeText(data.text, "sample-report.txt");
+  await analyzeText(data.text, "sample-report.txt", true);
 }
 
-async function analyzeText(text, filename = "manual-report.txt") {
-  const response = await fetch("/api/analyze/text", {
+async function analyzeText(
+  text,
+  filename = "manual-report.txt",
+  allowDemoHistory = false,
+) {
+  const response = await apiFetch("/api/analyze/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, filename, use_history: true }),
+    body: JSON.stringify({
+      text,
+      filename,
+      use_history: true,
+      allow_demo_history: allowDemoHistory,
+    }),
   });
   await handleAnalysisResponse(response);
 }
@@ -77,7 +110,7 @@ async function analyzeUpload(file) {
   }
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch("/api/analyze/upload", {
+  const response = await apiFetch("/api/analyze/upload", {
     method: "POST",
     body: formData,
   });
@@ -204,6 +237,13 @@ function createMetricCard(metric, compact) {
 
 function renderNotes(result) {
   const notes = [...(result.warnings || []), ...(result.safety_notes || [])];
+  if (result.review_status === "pending") {
+    notes.unshift(
+      "本次结果包含重点提醒，建议携带原始报告咨询医生，并等待必要的医学复核。",
+    );
+  } else if (result.review_status === "approved") {
+    notes.unshift("本次解读已完成人工复核。");
+  }
   $("#safetyNotes").innerHTML = notes
     .map((note) => `<div class="note-item">${escapeHtml(note)}</div>`)
     .join("");
@@ -220,7 +260,7 @@ function updateFilterButtons() {
 
 async function loadReports() {
   try {
-    const response = await fetch("/api/reports", { cache: "no-store" });
+    const response = await apiFetch("/api/reports", { cache: "no-store" });
     if (!response.ok) throw new Error("最近报告加载失败");
     state.reports = await response.json();
     $("#historyCount").textContent = `${state.reports.length} 份`;
@@ -253,7 +293,7 @@ async function loadReports() {
 
 async function openReport(reportId) {
   try {
-    const response = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
+    const response = await apiFetch(`/api/reports/${encodeURIComponent(reportId)}`);
     if (!response.ok) throw new Error(await readError(response));
     state.result = await response.json();
     state.metricFilter = "all";

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from time import perf_counter
 from typing import TypedDict, cast
 
@@ -7,8 +8,12 @@ from fastapi import UploadFile
 
 try:
     from langgraph.graph import END, START, StateGraph
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 except ImportError:  # pragma: no cover - requirements install the real graph runtime
     END = START = StateGraph = None  # type: ignore[assignment]
+    SqliteSaver = None  # type: ignore[assignment]
+    JsonPlusSerializer = None  # type: ignore[assignment]
 
 from app.agents import (
     ExtractionAgent,
@@ -28,13 +33,16 @@ from app.models import (
 )
 from app.parser import ReportParser
 from app.storage import ReportRepository
-from app.tools import MedicalToolbox
+from app.tools import MedicalToolbox, ToolExecutionPolicy
 
 
 class PipelineState(TypedDict, total=False):
     text: str
     filename: str
     use_history: bool
+    allow_demo_history: bool
+    owner_id: str
+    workflow_id: str
     warnings: list[str]
     patient: PatientInfo
     metrics: list[MetricObservation]
@@ -57,6 +65,8 @@ class HealthLensPipeline:
             self.settings.data_dir / "medical_knowledge.json"
         )
         self.repository = repository or ReportRepository(self.settings.database_path)
+        self._checkpoint_connection: sqlite3.Connection | None = None
+        self.checkpointer = self._build_checkpointer()
         self.toolbox = MedicalToolbox(
             knowledge=self.knowledge,
             repository=self.repository,
@@ -75,12 +85,19 @@ class HealthLensPipeline:
     def graph_enabled(self) -> bool:
         return self.graph is not None
 
-    async def analyze_upload(self, upload: UploadFile) -> AnalysisResult:
+    async def analyze_upload(
+        self,
+        upload: UploadFile,
+        owner_id: str = "local-user",
+        allow_demo_history: bool = False,
+    ) -> AnalysisResult:
         text, warnings = await self.parser.parse_upload(upload)
         return self.analyze_text(
             text=text,
             filename=upload.filename or "upload",
             use_history=True,
+            allow_demo_history=allow_demo_history,
+            owner_id=owner_id,
             warnings=warnings,
         )
 
@@ -89,21 +106,70 @@ class HealthLensPipeline:
         text: str,
         filename: str = "manual-report.txt",
         use_history: bool = True,
+        allow_demo_history: bool = False,
+        owner_id: str = "local-user",
+        workflow_id: str | None = None,
         warnings: list[str] | None = None,
     ) -> AnalysisResult:
+        workflow_id = workflow_id or self.repository.create_workflow_id()
+        self.repository.create_workflow(workflow_id, owner_id)
         initial_state: PipelineState = {
             "text": text,
             "filename": filename,
             "use_history": use_history,
+            "allow_demo_history": allow_demo_history,
+            "owner_id": owner_id,
+            "workflow_id": workflow_id,
             "warnings": list(warnings or []),
             "agent_trace": [],
             "engine": "langgraph" if self.graph_enabled else "fallback",
         }
-        if self.graph is not None:
-            final_state = cast(PipelineState, self.graph.invoke(initial_state))
-        else:
-            final_state = self._run_fallback(initial_state)
-        return cast(AnalysisResult, final_state["result"])
+        try:
+            if self.graph is not None:
+                final_state = cast(
+                    PipelineState,
+                    self.graph.invoke(
+                        initial_state,
+                        config={"configurable": {"thread_id": workflow_id}},
+                    ),
+                )
+            else:
+                final_state = self._run_fallback(initial_state)
+            result = cast(AnalysisResult, final_state["result"])
+            self.repository.complete_workflow(workflow_id, result.report_id)
+            return result
+        except Exception as exc:
+            self.repository.fail_workflow(workflow_id, str(exc))
+            raise
+
+    def _build_checkpointer(self):
+        if SqliteSaver is None:
+            return None
+        try:
+            self.settings.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            self._checkpoint_connection = sqlite3.connect(
+                self.settings.checkpoint_path,
+                check_same_thread=False,
+                timeout=10,
+            )
+            self._checkpoint_connection.execute("PRAGMA journal_mode=WAL")
+            serializer = JsonPlusSerializer(
+                allowed_msgpack_modules=[
+                    ("app.models", "PatientInfo"),
+                    ("app.models", "MetricObservation"),
+                    ("app.models", "ToolCallRecord"),
+                    ("app.models", "AgentTraceStep"),
+                    ("app.models", "AnalysisResult"),
+                ]
+            )
+            saver = SqliteSaver(self._checkpoint_connection, serde=serializer)
+            saver.setup()
+            return saver
+        except Exception:
+            if self._checkpoint_connection is not None:
+                self._checkpoint_connection.close()
+                self._checkpoint_connection = None
+            return None
 
     def _build_graph(self):
         if StateGraph is None:
@@ -126,6 +192,8 @@ class HealthLensPipeline:
         builder.add_edge("writer", "safety")
         builder.add_edge("safety", "persist")
         builder.add_edge("persist", END)
+        if self.checkpointer is not None:
+            return builder.compile(checkpointer=self.checkpointer)
         return builder.compile()
 
     def _run_fallback(self, state: PipelineState) -> PipelineState:
@@ -165,7 +233,15 @@ class HealthLensPipeline:
         previous_metrics: dict[str, MetricObservation] = {}
         history_tool_calls = []
         if state.get("use_history", True):
-            response = self.toolbox.call("get_previous_metrics")
+            response = self.toolbox.call(
+                "get_previous_metrics",
+                policy=ToolExecutionPolicy(
+                    actor_id=state.get("owner_id", "local-user"),
+                    allowed_tools=frozenset({"get_previous_metrics"}),
+                    timeout_seconds=self.settings.tool_timeout_seconds,
+                ),
+                include_demo_history=state.get("allow_demo_history", False),
+            )
             history_tool_calls.append(response.record)
             previous_metrics = response.data or {}
 
@@ -233,9 +309,38 @@ class HealthLensPipeline:
             warnings=state.get("warnings", []),
             filename=state.get("filename", "manual-report.txt"),
             engine=state.get("engine", "langgraph"),
+            owner_id=state.get("owner_id", "local-user"),
+            workflow_id=state.get("workflow_id", ""),
             prior_trace=state.get("agent_trace", []),
         )
         return {"result": result, "agent_trace": result.agent_trace}
+
+    def get_workflow_snapshot(
+        self,
+        workflow_id: str,
+        owner_id: str,
+    ) -> dict | None:
+        run = self.repository.get_workflow(workflow_id, owner_id)
+        if run is None:
+            return None
+        payload = {
+            "run": run.model_dump(mode="json"),
+            "checkpoint_available": False,
+            "next_nodes": [],
+        }
+        if self.graph is None or self.checkpointer is None:
+            return payload
+        snapshot = self.graph.get_state(
+            config={"configurable": {"thread_id": workflow_id}}
+        )
+        payload["checkpoint_available"] = bool(snapshot)
+        payload["next_nodes"] = list(snapshot.next)
+        return payload
+
+    def close(self) -> None:
+        if self._checkpoint_connection is not None:
+            self._checkpoint_connection.close()
+            self._checkpoint_connection = None
 
     @staticmethod
     def _route_after_extract(state: PipelineState) -> str:
